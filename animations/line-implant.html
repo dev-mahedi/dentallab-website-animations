@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One line: implant crown</title>
+<link rel="stylesheet" href="../shared/brand.css">
+</head>
+<body>
+<div id="stage" role="img" aria-label="One unbroken ink line winds into an implant, rises into an abutment and a red crown, and its loose end drops through the crown as the screw that tightens it all down."></div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="line.js"></script>
+<script>
+const { seg, lerp, clamp } = Stage, { path, trace, swing, pluck } = Line, K = Dental2D, TAU = Math.PI * 2;
+const put = ([x, y], dy = 0) => [860 + x * 1.08, 612 + (y + dy) * 1.08];             // kit units -> stage; 0,0 is the top of the implant
+
+// Crown and abutment travel as one unit: lowered along the line, then drawn down the last bit by the screw.
+const LAND = 4.45, TIGHT = 6.75, unit = t => lerp(-95, -9, seg(t, 3.7, LAND)) + 9 * seg(t, 6.15, TIGHT);
+// The screw is the loose end of the line. It comes down into the access hole, waits a beat, drops to the implant,
+// then sinks one LEAD for every clockwise turn.
+const LEAD = 21, GRIP = 2.5 * LEAD, WAIT = 345;
+const fall = t => lerp(-1050, -WAIT, seg(t, 4.55, 5.05, 'out')) + (WAIT - GRIP) * seg(t, 5.15, 5.6) + GRIP * seg(t, 5.55, TIGHT, x => 1 - (1 - x) ** 2.2);
+const turn = t => Math.min(GRIP, -fall(t)) / LEAD, tipY = t => 156 + fall(t);
+const open = t => 1 - seg(t, 6.85, 7.25);                                            // last of all the hole is filled
+const back = t => 1 - seg(t, 8.1, 8.5, 'in');
+
+// Right-handed thread, seen almost from the side. a counts turns on the way up: 0 right edge, .25 behind, .5 left edge, .75 in front.
+const coil = (r, y, a, tilt = .03) => [r * Math.cos(a * TAU), y - r * tilt * Math.sin(a * TAU)];
+const front = a => -Math.sin(a * TAU);
+// Heavy at the edges, lighter across the front, a hair behind: that is what makes the coil look round.
+const heft = (a, edge, across, behind) => { const c = Math.abs(Math.cos(a * TAU)); return front(a) > 0 ? lerp(across, edge, c ** 1.6) : lerp(behind, edge, c ** 7); };
+const taper = y => 92 - 44 * (Math.max(0, y - 40) / 275) ** 1.6;
+const wind = (from, to, at, pace) => { const a = u => lerp(from, to, u);
+  return { at: u => put(at(a(u))), w: u => heft(a(u), 7.6, 4.8, 1.7), z: u => front(a(u)) > 0 ? 1 : -1, gap: u => 3.5 * clamp(front(a(u)) * 2), even: 1, pace }; };
+const rim = a => coil(86, 4, a, .1);
+
+// The screw: a flat loop for head and shank, then its own small thread. While it turns, the nearer edge is heavier and sits lower.
+const bolt = path('M-10 10L-10-98L-21-103Q-26-105-26-110L-26-145Q-26-151-20-151L20-151Q26-151 26-145L26-110Q26-105 21-103L10-98L10 20');
+const nearer = (u, t) => -bolt(u)[0] / 26 * Math.sin(turn(t) * TAU);
+const boltY = u => lerp(26, 156, u), boltA = (u, t) => (156 - boltY(u)) / LEAD + .8 + turn(t);
+// Until the screw arrives the line runs down through the crown to the implant; afterwards it tucks in behind the screw.
+const inBore = t => seg(tipY(t), -20, 60, 'linear'), meet = t => [0, lerp(-20, 12.6, inBore(t))];
+
+// Kit crown with the screw channel cut into it. The third number is how deep a point lies below the finished surface.
+const HOLE = 36, skin = trace(K.crown.replace(/C80-40.*$/, '')).map(p => [...p, 0]);
+const at = x => skin.findIndex(p => p[0] > x && p[1] < -300), l = at(-HOLE - 12), r = at(HOLE + 14), [lx, ly] = skin[l], [rx, ry] = skin[r];
+const channel = trace(`M${lx} ${ly}Q${-HOLE} ${ly} ${-HOLE} ${ly + 14}V-272Q${-HOLE}-246 0-246Q${HOLE}-246 ${HOLE}-272V${ry + 16}Q${HOLE} ${ry} ${rx} ${ry}`);
+const crown = path([...skin.slice(0, l), ...channel.map(([x, y]) => [x, y, Math.max(0, y - skin[at(x - .1)][1])]), ...skin.slice(r)]);
+const inChannel = (u, t) => open(t) * clamp(crown(u)[2] / 26);
+
+const abutment = path(trace(K.abutment.replace('L126-54', 'L131-54').replace('Z', '')).reverse());   // bends get rounded, so the shoulder reaches a little further to still meet the margin
+const neck = path('M-84 0L-88-14C-92-30-118-40-126-54L-128-54');
+const apex = path('M-48 315C-47 335-26 355 0 355C26 355 47 335 48 315');
+const gum = d => { const f = path(d); return (u, t) => { const [x, y] = put(f(u)), far = Math.abs(x - 860) - 110; return [x, y + pluck(far, t, LAND, 9) + pluck(far, t, TIGHT, 6)]; }; };
+const gumOut = gum('M128-54C140-82 168-112 214-120C300-128 434-110 620-96C740-88 860-90 1000-94');
+const gumIn = gum('M-850-88C-800-87-750-89-700-92C-480-104-330-130-214-120C-184-115-162-101-146-82');
+const behind = path([[1000, -94], [1000, 900], [-850, 900], [-850, -88]].map(p => put(p)));
+
+Line.run({
+  duration: 10, poster: 7.8,
+  draw: { from: -.05, to: LAND, pose: 0 }, wipe: { from: 8.1, to: 10.3, pose: 9 },
+  parts: [
+    // the loose end, and the line it hangs on
+    { at: (u, t) => { const [x, y] = bolt(u); return put([x * Math.cos(turn(t) * TAU), y + 5 * nearer(u, t)], fall(t)); }, w: (u, t) => 6.4 + 2.4 * nearer(u, t), even: 1, z: 2, gap: 4, pace: 30 },
+    { at: (u, t) => put(coil(20 * clamp(.55 + u * 9) * clamp((1 - u) * 9), boltY(u), boltA(u, t)), fall(t)), w: (u, t) => heft(boltA(u, t), 6.4, 5.8, 2.2), even: 1, z: 2, gap: 4, pace: 30 },
+    { at: (u, t) => put([0, lerp(tipY(t), meet(t)[1], u)]), w: (u, t) => 4 - 3.8 * inBore(t), pace: 2.6 },
+    { at: (u, t) => swing(put(meet(t)), [-50 * inBore(t), 45 - 45 * inBore(t)], put(rim(.68)), [-45, -6], u), w: 4, pace: 1.4 },
+    // implant: down one thread, round the tip, and back up the thread between
+    { at: u => put(rim(lerp(.68, .5, u))), w: 5, pace: 1.6 },
+    { at: u => put([lerp(-86, -92, u), lerp(4, 45, u)]), w: 7 },
+    wind(5.5, .5, a => { const y = 315 - 54 * (a - .5); return coil(taper(y), y, a); }, 1.35),
+    { at: u => put(apex(u)), w: 7, pace: 1.4 },
+    wind(0, 5, a => { const y = 315 - 54 * a; return coil(taper(y), y, a); }, 2.3),
+    { at: u => put([lerp(92, 86, u), lerp(45, 4, u)]), w: 7 },
+    wind(0, 1, rim, 1.6),
+    // abutment and crown, one unit
+    { at: (u, t) => put([lerp(86, 84, u), lerp(4, unit(t), u)]), w: 4, pace: 1.5 },
+    { at: (u, t) => put(abutment(u), unit(t)), w: 4.6 },
+    { at: (u, t) => put(neck(u), unit(t)), w: 7 },
+    { at: (u, t) => { const [x, y, deep] = crown(u); return put([x, y - deep * (1 - open(t))], unit(t)); }, w: (u, t) => 11 - 5.5 * inChannel(u, t), red: 1, z: 3, gap: (u, t) => 5 - 3 * inChannel(u, t), pace: .62 },
+    { at: (u, t) => put([128, -54], unit(t) * (1 - u)), w: 4, pace: 1.4 },
+    // out along the gum, round behind the frame, and in from the left to meet the crown as it lands
+    { at: gumOut, w: 6.4, pace: 2.2 },
+    { at: behind, w: 1, step: 40, pace: 200, wipe: 200 },
+    { at: (u, t) => gumIn(u * back(t), t), w: u => 6.4 * clamp((1 - u) * 12 + .3), pace: 2.2 },
+  ],
+});
+</script>
+</body>
+</html>

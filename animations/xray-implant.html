@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radiograph: screw-retained implant crown</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<style>html, body { background: #030405; }</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="An X-ray film of a lower jaw: a crown joined to its abutment settles onto an implant between two teeth, a screw travels down inside it and tightens until the last gap closes, and the opening is sealed.">
+  <canvas width="1920" height="1080"></canvas>
+</div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="xray.js"></script>
+<script>
+const { seg, clamp } = Stage, K = Dental2D, X = Xray, { area, make, chord, profile, thread, smooth } = X;
+const LOOP = 10;
+
+/* ---------- the metal, as radius (px) at each height; y = 0 is the implant platform ---------- */
+const TITANIUM = .4, SCREW = .56, CERAMIC = .24;                         // how strongly 1 mm stops the beam
+const LEN = 430, PITCH = 30, RIDGE = 13;                                 // implant body
+const T = 22, BITE = 70;                                                 // screw: px down per turn, and how far it has to turn
+const body = y => 80 - 34 * Math.pow(Math.max(0, y - 40) / (LEN - 40), 1.7);
+const collar = profile([[0, 83], [3, 86], [34, 86], [40, 80]]), tip = profile([[396, 50.9], [408, 47.5], [418, 41], [427, 31], [433, 19], [436, 0]]);
+const cone = profile([[0, 54], [92, 49]]), neck = profile([[92, 33], [120, 33]]), drill = profile([[206, 24], [218, 0]]);
+const bore = (x, y) => chord(cone(y), x) + chord(neck(y), x) + (y >= 120 && y < 206 ? thread(x, y, 26, 7, T) : 0) + chord(drill(y), x);
+const implant = X.blur(make(area(-110, -6, 110, 446), (x, y) => {
+  const ridge = RIDGE * smooth(40, 58, y) * (1 - smooth(LEN - 90, LEN - 34, y));
+  return TITANIUM * (chord(collar(y), x) + (y >= 40 && y < 396 ? thread(x, y - 40, body(y), ridge, PITCH) : 0) + chord(tip(y), x) - bore(x, y));
+}), .7);
+
+// Crown and abutment arrive joined, so they are one map: ceramic outside, titanium inside, a channel down the middle.
+const abutment = profile([[-216, 74], [-212, 84], [-202, 89], [-72, 109], [-60, 114], [-54, 127], [-46, 121], [-34, 104], [-20, 91], [-6, 87], [0, 84]]);
+const stem = profile([[0, 52], [76, 47]]), channel = profile([[-216, 46], [-134, 46], [-118, 34], [76, 34]]);
+const a = area(-235, -392, 235, 100), whole = X.crowned(a, K.crown, K.roots), cap = X.paint(a, X.fill(K.crown)).d;
+const mouth = (x, y) => y < -216 ? chord(46, x) * smooth(-304, -288, y - .005 * x * x) : 0; // the hole ends in the valley between the cusps
+const unit = X.blur(make(a, (x, y, i) => CERAMIC * cap[i] * Math.max(0, whole[i] - chord(y < -52 ? abutment(y) : 0, x) - mouth(x, y))
+  + TITANIUM * (chord(abutment(y), x) + chord(stem(y), x) - chord(channel(y), x))), .7);
+
+const shank = profile([[-186, 38], [-183, 42], [-134, 42], [-118, 31], [-116, 22], [88, 22], [98, 25]]), end = profile([[190, 30], [204, 16], [206, 0]]);
+const screw = make(area(-50, -194, 50, 212), (x, y) => SCREW * (chord(shank(y), x) + chord(end(y), x)));
+// One turn of thread longer than it shows, so it can slide past its window and look like it turns.
+const threads = make(area(-36, 98, 36, 190 + T), (x, y) => SCREW * thread(x, y, 24, 7, T));
+// Hex socket in the screw head: every row is the same hole, turned a little further (0 to 60 degrees).
+const socket = make(area(-30, -185, 30, -149), (x, y) => {
+  const turn = (y + 185) / 36 * Math.PI / 3; let near = 99, far = -99;
+  for (let k = 0; k < 6; k++) { const n = turn + k * Math.PI / 3, z = (21 - x * Math.cos(n)) / Math.sin(n); if (Math.sin(n) > 0) near = Math.min(near, z); else far = Math.max(far, z); }
+  return -SCREW * Math.max(0, near - far) / 40;
+});
+const plug = X.blur(make(area(-60, -312, 60, -220), (x, y) => y < -234 ? 1.15 * CERAMIC * mouth(x, y) : 0), .8);
+
+/* ---------- the film ---------- */
+const NEAR = [['premolar', { x: -637, y: -4, sx: -.94, sy: 1.03, rot: 3 }], ['premolar', { x: -361 }], ['molar2', { x: 418, y: 2, rot: -2.5 }], ['molar', { x: 812, y: -34, sx: -.9, sy: .92, rot: -11 }]];
+const KIND = { premolar: X.PREMOLAR, molar: X.MOLAR, molar2: X.MOLAR2 };
+const film = X.film(document.querySelector('canvas'), {
+  jaw: X.jaw({
+    seed: 1, teeth: NEAR.map(([n, at]) => [KIND[n], at]), solid: K.implant({ length: LEN, pitch: PITCH, depth: RIDGE }),
+    crest: [[-720, 30], [-645, 34], [-549, 20], [-503, 8], [-458, 18], [-361, 34], [-265, 20], [-200, 10], [-90, 17], [90, 17], [215, 12], [292, 26], [418, 40], [545, 24], [620, 10], [680, 20], [720, 24]],
+    gum: [[-720, -90], [-645, -84], [-503, -178], [-361, -84], [-218, -176], [-150, -100], [-96, -22], [-60, 4], [60, 4], [96, -22], [150, -100], [214, -176], [418, -84], [618, -176], [720, -110]],
+  }),
+  premolar: X.tooth(X.PREMOLAR), molar: X.tooth(X.MOLAR), molar2: X.tooth(X.MOLAR2), implant, unit, screw, threads, socket, plug,
+}, [['jaw'], ...NEAR, ['implant']]);
+
+const left = (t, a, b, k = 2.6) => Math.pow(1 - clamp((t - a) / (b - a)), k); // 1..0, slower and slower: what is left of a journey
+function render(t) {
+  const turning = t > 4, x = left(t, 2.6, 4, 1);
+  const s = turning ? -BITE * left(t, 4, 6, 2) : -BITE - 98 * x - 590 * Math.pow(x, 2.6); // glides in at the speed it will start to turn at
+  const u = Math.max(-8, s) - 620 * left(t, .3, 2.7);                                     // the last third of a turn pulls the crown home
+  const p = -330 * left(t, 5.9, 6.8);
+  const slide = ((turning ? s : -BITE) % T + T) % T, k = Math.pow(1 - seg(t, 9, 10, 'linear'), 1.6), n = 92 + T;
+  const hex = ((turning ? (s + BITE) / T * 6 : 0) % 1 + .01) % 1;
+  film.draw([['unit', { y: u, k }], ['screw', { y: s, k }],
+    ['threads', { y: s, k, h: 92, crop: [0, slide / n, 1, (slide + 92) / n] }], ['socket', { y: s, k, crop: [0, hex, 1, hex] }], ['plug', { y: p, k }]],
+  { t, duration: LOOP, dim: seg(t, 6.7, 7.1) * (t < 9), line: -30 + 1000 * (t - 7) / 1.5, done: 1 - seg(t, 9, 10) });
+}
+Stage.run({ duration: LOOP, render, poster: 8.8 });
+</script>
+</body>
+</html>

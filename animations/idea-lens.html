@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What's underneath</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<style>
+  html, body { background: #b12739; }
+  #stage { touch-action: pan-y; }
+  #stage > #glass { inset: auto; left: 0; top: 0; width: 600px; height: 600px; will-change: transform; }
+  /* The loupe is a real button lying exactly over the drawn one, so it can take focus and arrow keys. */
+  #loupe { position: fixed; left: 0; top: 0; width: 446px; height: 446px; border: 0; padding: 0; border-radius: 50%; background: none; transform-origin: 0 0; cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #loupe:active { cursor: grabbing; }
+  #loupe:focus { outline: none; }
+  #loupe:focus-visible { box-shadow: 0 0 0 calc(3px / var(--s)) #fff, 0 0 0 calc(7px / var(--s)) #0e1a34; }
+</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="A row of four lower teeth in gum; a loupe gliding over them shows living roots under three and a titanium implant under one. What goes underneath matters as much as what goes on top.">
+  <canvas id="print"></canvas>
+  <canvas id="glass"></canvas>
+</div>
+<button id="loupe" type="button" aria-label="Loupe. Drag it, or use the arrow keys, to see what lies beneath the teeth and gum."></button>
+
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script>
+const { lerp, clamp, rand, ease } = Stage, D = Dental2D, TAU = Math.PI * 2;
+
+/* ---- The drawing. Kit units (40 = 1 mm); 0,0 is bone level under the second molar. ---- */
+const S = 1.06, X = 775, Y = 518;
+const at = (d, x = 0, y = 0, flip = 1) => { const p = new Path2D(); p.addPath(typeof d === 'string' ? new Path2D(d) : d, new DOMMatrix([flip, 0, 0, 1, x, y])); return p; };
+const tooth = (x, w, o) => ({ x, w, ...Object.fromEntries(Object.entries(o).map(([k, d]) => [k, at(d, x)])) });
+
+// Lower right side seen from the cheek, so the back of the mouth is on the left. The first molar is the implant.
+const teeth = [
+  tooth(0, 205, {
+    crown: 'M-124-56C-146-96-200-150-203-226C-206-288-194-326-164-344C-136-360-104-356-78-340C-52-324-34-312-8-312C20-312 38-332 64-348C94-366 134-368 164-348C194-328 206-286 205-226C202-150 146-96 124-56C78-42-78-42-124-56Z',
+    core: 'M-124-56C-134-104-150-160-150-212C-150-250-140-266-120-270C-96-274-74-254-48-242C-24-232 2-232 26-242C54-254 78-280 106-276C136-272 152-252 152-210C152-160 136-104 124-56C78-42-78-42-124-56Z',
+    root: 'M-124-56C-130-20-138 10-140 50C-146 130-164 250-160 350C-158 384-146 408-124 401C-94 390-76 330-62 270C-46 196-24 134-2 112C24 136 42 230 36 384C34 406 46 418 62 404C92 374 112 300 124 220C142 120 138 20 124-56C78-42-78-42-124-56Z',
+    pulp: 'M-56-34C-60-72-64-106-62-130C-60-146-50-146-44-134C-30-116 26-118 42-138C50-152 62-152 64-136C68-108 62-72 60-34C64 60 78 180 74 262C70 322 62 366 55 398C51 398 51 392 51 386C54 320 56 240 44 150C38 96 30 40 18 18C6 6-14 6-26 20C-44 50-64 150-82 240C-96 300-112 360-131 388C-135 388-135 384-133 378C-122 320-112 240-98 160C-84 90-62 30-56-34Z',
+    fold: 'M-66-390L-4-390C-10-300-13-250-7-204C-36-250-50-310-66-390Z',
+  }),
+  { x: 419, w: 215, implant: true, crown: at(D.crown, 419, 0, -1), fold: at('M-136-400L-110-400C-114-330-114-296-108-256C-128-290-134-340-136-400ZM-14-420L36-420C30-320 32-262 41-214C8-262-6-330-14-420Z', 419) },
+  tooth(781, 147, {
+    crown: 'M-98-58C-112-118-144-178-146-250C-147-292-128-310-98-326C-62-344-30-368 4-370C34-371 62-350 94-332C128-314 147-296 146-252C144-180 112-118 98-58C54-44-54-44-98-58Z',
+    core: 'M-98-58C-106-110-112-160-110-208C-108-236-92-246-72-254C-44-266-18-290 6-292C28-292 50-272 76-256C98-244 110-232 110-206C110-160 106-110 98-58C54-44-54-44-98-58Z',
+    root: 'M-98-58C-104 40-98 170-82 270C-70 350-56 424-30 432C-2 440 26 380 44 290C68 180 104 50 98-58C54-44-54-44-98-58Z',
+    pulp: 'M-22-50C-28-100-22-140-6-172C0-184 8-184 14-172C28-140 32-100 26-50C20 80 4 240-24 408C-26 414-30 414-30 408C-30 280-24 100-22-50Z',
+    fold: '',
+  }),
+  tooth(1069, 141, {
+    crown: 'M-92-60C-104-120-138-190-140-262C-141-300-122-314-88-332C-52-350-22-384 8-386C36-386 60-352 92-334C124-316 141-300 141-262C140-190 104-120 92-60C50-44-50-44-92-60Z',
+    core: 'M-92-60C-100-112-106-166-104-214C-102-240-86-250-66-260C-38-274-14-304 10-306C32-306 50-280 74-262C96-248 106-238 106-212C106-166 100-112 92-60C50-44-50-44-92-60Z',
+    root: 'M-92-60C-98 40-90 180-74 290C-62 376-46 444-20 450C8 456 30 390 46 296C66 180 98 50 92-60C50-44-50-44-92-60Z',
+    pulp: 'M-20-52C-26-104-20-148-4-180C2-192 10-192 16-180C28-148 32-104 24-52C20 90 6 250-15 424C-17 432-21 432-21 424C-24 290-22 100-20-52Z',
+    fold: '',
+  }),
+];
+const gumLine = 'M-760-250C-640-246-520-206-420-176C-340-152-268-152-222-176C-178-196-120-102 0-102C110-102 176-136 196-186Q205-206 214-186C234-136 300-100 419-100C530-100 604-140 625-190Q634-212 643-190C658-150 700-104 781-104C858-104 902-150 919-198Q928-220 937-198C954-150 990-106 1069-106L1110-107';
+const gum = new Path2D(gumLine + 'L1110 620L-760 620Z');
+const mucosa = new Path2D('M-760-70C-600-60-420 30-240 88C-160 114-80 104 0 100C120 94 130 128 205 128C290 128 300 98 419 98C540 98 560 132 634 132C700 132 710 100 781 100C850 100 880 134 928 134C980 134 1000 104 1069 102L1110 101L1110 620L-760 620Z');
+const fold = new Path2D('M-160 620C60 470 330 500 560 430C780 362 920 372 1110 300L1110 620Z');
+const crest = new Path2D('M-760-168C-620-160-480-112-380-74C-300-42-220-2-146 22L146 22C180 10 240 8 300 14L333 6L505 6C560 14 600 6 634 4C660 6 680 14 690 22L872 22C900 10 940 6 976 20L1110 20');
+const bone = at(crest); bone.lineTo(1110, 620); bone.lineTo(-760, 620); bone.closePath();
+
+const day = { sky: '#f6ab7c', tooth: '#fff6e8', shade: '#e9b298', gum: '#ec6152', rim: '#ff9f8a', dot: '#f57f6c', wedge: '#dc5146', mucosa: '#b12739', fold: '#9a1d33', text: '#fff1de' };
+const night = { sky: '#0e1a34', gum: '#8a2f52', rim: '#b8506f', bone: '#3f72a0', marrow: ['#16304f', '#1c3a5e'], crest: '#8fc0da', enamel: ['#f6d6a4', '#fbe5c3', '#fff6e6'], dentin: ['#f7c57e', '#f1b163', '#e79c4b', '#d98438'], pulp: '#fc2c22',
+  ti: '#b9d5de', tiLight: '#f1fbfb', tiDark: '#7ba3b4', groove: '#5d899c', hole: '#28465e', screw: '#ffc94d', screwDark: '#cf8a1d', ceramic: '#fff6e6', bond: '#d9c3ab', tape: '#e6eeee', tapeFold: '#b7cad0', plug: '#f8dcb4', text: '#fff1de' };
+
+const fill = (c, p, colour, rule) => { c.fillStyle = colour; c.fill(p, rule); };
+const line = (c, p, colour, w) => { c.strokeStyle = colour; c.lineWidth = w; c.stroke(p); };
+const inside = (c, p, fn) => { c.save(); c.clip(p); fn(); c.restore(); };
+const page = new Path2D('M-2000-2000H4000V4000H-2000Z');
+// The part of a shape that the same shape, slid by dx,dy, leaves uncovered: one hard-edged shadow.
+const crescent = (c, p, dx, dy, colour) => inside(c, p, () => { const q = at(page); q.addPath(p, new DOMMatrix([1, 0, 0, 1, dx, dy])); fill(c, q, colour, 'evenodd'); });
+function words(c, colour) {
+  c.fillStyle = colour; c.font = '600 62px Inter';
+  try { c.letterSpacing = '-1.2px'; } catch {}
+  ['What goes', 'underneath', 'matters as', 'much as what', 'goes on top.'].forEach((s, i) => c.fillText(s, 120, 654 + i * 72));
+}
+
+function paintDay(c) {
+  c.save(); c.translate(X, Y); c.scale(S, S);
+  fill(c, page, day.sky);
+  for (const t of teeth) { fill(c, t.crown, day.tooth); inside(c, t.crown, () => fill(c, t.fold, day.shade)); crescent(c, t.crown, -32, -13, day.shade); }
+  fill(c, gum, day.rim);
+  inside(c, at(gum, 2, 14), () => {
+    fill(c, page, day.gum);
+    // Healthy attached gum is stippled like orange peel; the lining below it is smooth and darker.
+    const lower = at(gum, 0, 46);
+    c.fillStyle = day.dot;
+    for (let i = 0; i < 124; i++) for (let j = 0; j < 26; j++) {
+      const n = i * 61 + j * 17, x = -770 + (i + (j & 1) / 2 + (rand(n) - .5) * .7) * 15.4, y = -230 + (j + (rand(n + .5) - .5) * .7) * 13.4;
+      if (!c.isPointInPath(lower, (X + x * S) * k, (Y + y * S) * k)) continue; // the test wants bitmap pixels
+      c.beginPath(); c.arc(x, y, 1 + rand(n + .3) * 1.5, 0, TAU); c.fill();
+    }
+    for (const x of [205, 634, 928]) fill(c, at('M0-230C-22-150-36-40 3 86C-8 10-6-90 4-230Z', x), day.wedge);
+    fill(c, mucosa, day.mucosa); fill(c, fold, day.fold);
+  });
+  c.restore();
+  words(c, day.text);
+}
+
+// Marrow spaces: rounded Voronoi cells on a jittered grid, tighter near the crest as in real bone.
+function marrow() {
+  const G = 46, out = [new Path2D(), new Path2D()], pt = (i, j) => [(i + (j & 1) / 2 + (rand(i * 97 + j * 31) - .5) * .8) * G, (j + (rand(i * 53 + j * 71 + .4) - .5) * .8) * G * .87];
+  for (let i = -18; i < 26; i++) for (let j = -5; j < 16; j++) {
+    const [x, y] = pt(i, j), wall = lerp(8, 4.2, clamp((y + 40) / 300));
+    let P = [[x - G, y - G], [x + G, y - G], [x + G, y + G], [x - G, y + G]];
+    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if (a || b) {
+      const [u, v] = pt(i + a, j + b), L = Math.hypot(u - x, v - y), nx = (u - x) / L, ny = (v - y) / L;
+      const d = p => (p[0] - x) * nx + (p[1] - y) * ny - L / 2 + wall;
+      P = P.flatMap((p, n) => { const q = P[(n + 1) % P.length], e = d(p), f = d(q), m = e / (e - f); return [...(e <= 0 ? [p] : []), ...(e < 0 !== f < 0 ? [[lerp(p[0], q[0], m), lerp(p[1], q[1], m)]] : [])]; });
+    }
+    if (P.length < 3) continue;
+    const mid = n => { const p = P[n % P.length], q = P[(n + 1) % P.length]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; }, o = out[rand(i * 7 + j * 13) > .6 ? 1 : 0];
+    o.moveTo(...mid(0)); for (let n = 1; n <= P.length; n++) o.quadraticCurveTo(...P[n % P.length], ...mid(n)); o.closePath();
+  }
+  return out;
+}
+function paintNight(c) {
+  c.save(); c.translate(X, Y); c.scale(S, S); c.lineJoin = 'round';
+  fill(c, page, night.sky);
+  fill(c, gum, night.rim); fill(c, at(gum, 0, 9), night.gum);
+  inside(c, bone, () => { fill(c, page, night.bone); marrow().forEach((p, i) => inside(c, at(bone, 0, 22), () => fill(c, p, night.marrow[i]))); line(c, crest, night.crest, 14); });
+  for (const t of teeth) (t.implant ? made : grown)(c, t);
+  c.restore();
+  words(c, night.text);
+}
+// A living tooth: laid down in layers around the pulp, and held in the bone by a thin ligament.
+function grown(c, t) {
+  inside(c, at(bone, 0, -12), () => { line(c, t.root, night.crest, 30); line(c, t.root, night.marrow[0], 16); });
+  line(c, t.crown, night.sky, 5);
+  inside(c, t.crown, () => { fill(c, t.crown, night.enamel[2]); line(c, t.core, night.enamel[1], 74); line(c, t.core, night.enamel[0], 30); });
+  for (const p of [t.root, t.core]) inside(c, p, () => { fill(c, p, night.dentin[0]); [176, 122, 68].forEach((w, i) => line(c, t.pulp, night.dentin[i + 1], w)); });
+  fill(c, t.pulp, night.pulp);
+}
+// The implant tooth: one solid ceramic crown on a titanium abutment, screwed down into the threaded implant.
+function made(c, t) {
+  const p = d => new Path2D(d), body = p(D.implant()), crown = at(D.crown, 0, 0, -1), post = p(D.abutment), screw = p(D.screw);
+  c.save(); c.translate(t.x, 0);
+  inside(c, at(bone, -t.x, -10), () => line(c, body, night.crest, 12)); // bone sits right against the metal: no ligament here
+  fill(c, body, night.ti);
+  inside(c, body, () => {
+    fill(c, p('M38-10L110-10L110 460L6 460Z'), night.tiDark); fill(c, p('M-68-10L-40-10L-22 460L-36 460Z'), night.tiLight);
+    // Right-handed thread: on the side facing us it rises from left to right.
+    for (const [x1, y1, x2, y2] of D.threadLines()) line(c, p(`M${x1} ${y1 + 13}L${x2} ${y2 + 13}`), night.groove, 7);
+    fill(c, p('M-61-4L-54 72H-20V178L-10 188H10L20 178V72H54L61-4Z'), night.hole); // cut open to show the connection and the screw
+  });
+  line(c, crown, night.sky, 5); fill(c, crown, night.ceramic);
+  inside(c, crown, () => { fill(c, p('M-27-400H27V-296H-27Z'), night.plug); });
+  fill(c, p(D.cavity), night.bond);
+  for (const part of [p(D.connection), post]) { fill(c, part, night.ti); inside(c, part, () => { fill(c, p('M44-240L140-240L140 70L42 70Z'), night.tiDark); fill(c, p('M-72-240L-48-240L-52 70L-88 10Z'), night.tiLight); }); }
+  fill(c, p('M-27-296H27V-100L14-92V64H-14V-92L-27-100Z'), night.hole);
+  fill(c, p('M-27-296H27V-153H-27Z'), night.tape); // soft tape packed over the screw head, then the tooth-coloured plug
+  line(c, p('M-27-270L10-284M27-262L-14-240M-27-222L16-232M27-204L-8-188M-27-172L12-180'), night.tapeFold, 3);
+  fill(c, screw, night.screw); inside(c, screw, () => fill(c, p('M4-160H40V200H4Z'), night.screwDark)); fill(c, p('M-9-151H9V-126H-9Z'), night.hole);
+  line(c, p('M-88 0H-52M52 0H88'), night.hole, 2.5);
+  c.restore();
+}
+
+/* ---- The loupe ---- */
+const R = 212, HALF = 300, ZOOM = 1.15, BEND = 30;
+// How far from the centre the picture shown at radius r lies. Near the rim the glass curves away and squeezes in more of it.
+const reach = r => r / ZOOM + 62 * Math.pow(clamp((r - R + BEND) / BEND), 2);
+const circle = (c, r) => { c.beginPath(); c.arc(0, 0, r, 0, TAU); };
+function paintLoupe(c) { // everything but the picture: shadow is under it, glass and metal over it
+  const g = (x, y, r0, r1, ...stops) => { const q = c.createRadialGradient(x, y, r0, x, y, r1); stops.forEach(([o, col]) => q.addColorStop(o, col)); return q; };
+  circle(c, R + 1); c.fillStyle = g(0, 0, R * .72, R, [0, 'rgba(6,12,30,0)'], [.6, 'rgba(6,12,30,.1)'], [1, 'rgba(6,12,30,.5)']); c.fill();
+  circle(c, R - 6); c.fillStyle = g(38, 52, R - 2, R + 58, [0, 'rgba(255,255,255,0)'], [1, 'rgba(255,255,255,.55)']); c.fill();
+  const metal = c.createConicGradient(-2.4, 0, 0);
+  [[0, '#fff3cf'], [.07, '#e8bd6a'], [.2, '#a8752f'], [.3, '#e2b565'], [.42, '#8d5d24'], [.52, '#6f4519'], [.62, '#c08f45'], [.72, '#8a5a22'], [.86, '#d9aa5a'], [1, '#fff3cf']].forEach(([o, col]) => metal.addColorStop(o, col));
+  c.lineWidth = 11; c.strokeStyle = metal; circle(c, R + 5.5); c.stroke();
+  c.lineWidth = 1.5; c.strokeStyle = 'rgba(40,20,5,.75)'; circle(c, R + .5); c.stroke(); circle(c, R + 11); c.stroke();
+  c.lineWidth = 1.5; c.strokeStyle = 'rgba(255,248,225,.7)'; circle(c, R + 8); c.stroke();
+}
+function paintShadow(c) {
+  for (const [dx, dy, blur, a] of [[26, 38, 46, .3], [6, 10, 14, .34]]) {
+    const q = c.createRadialGradient(dx, dy, R + 8 - blur, dx, dy, R + 8 + blur); q.addColorStop(0, `rgba(60,5,25,${a})`); q.addColorStop(.5, `rgba(60,5,25,${a * .5})`); q.addColorStop(1, 'rgba(60,5,25,0)');
+    c.fillStyle = q; c.fillRect(-HALF, -HALF, HALF * 2, HALF * 2);
+  }
+}
+
+/* ---- Bitmaps, painted once per window size ---- */
+const make = () => document.createElement('canvas');
+const print = document.getElementById('print'), glass = document.getElementById('glass'), under = make(), top_ = make(), shadow = make();
+let k = 0;
+function paint() {
+  const n = clamp(Math.min(innerWidth / 1920, innerHeight / 1080) * devicePixelRatio, .5, 2);
+  if (n === k) return; k = n;
+  const big = (cv, q, fn) => { cv.width = 1920 * q; cv.height = 1080 * q; const c = cv.getContext('2d'); c.setTransform(q, 0, 0, q, 0, 0); fn(c); };
+  const small = (cv, fn) => { cv.width = cv.height = HALF * 2 * k; const c = cv.getContext('2d'); c.setTransform(k, 0, 0, k, HALF * k, HALF * k); fn(c); };
+  big(print, k, paintDay); big(under, Math.min(2, k * ZOOM * 1.5), paintNight); small(top_, paintLoupe); small(shadow, paintShadow); small(glass, () => {});
+}
+
+const place = document.getElementById('loupe');
+function draw(x, y, lift) {
+  const c = glass.getContext('2d'), sprite = (s, d = 0) => c.drawImage(s, d - HALF, d * 1.4 - HALF, HALF * 2, HALF * 2);
+  c.setTransform(k, 0, 0, k, HALF * k, HALF * k); c.clearRect(-HALF, -HALF, HALF * 2, HALF * 2);
+  sprite(shadow, lift * 9); c.scale(1 + lift * .025, 1 + lift * .025);
+  for (let r = R; r > 0; r = r > R - BEND ? r - 1.5 : 0) { // each smaller disc covers the last, leaving a hairline ring of it
+    const m = r / reach(r);
+    c.save(); circle(c, r); c.clip(); c.scale(m, m); c.drawImage(under, -x, -y, 1920, 1080); c.restore();
+  }
+  sprite(top_);
+  glass.style.transform = `translate(${x - HALF}px, ${y - HALF}px)`;
+  const s = Math.min(innerWidth / 1920, innerHeight / 1080), e = R + 11;
+  place.style.setProperty('--s', s); place.style.transform = `translate(${innerWidth / 2 + (x - 960 - e) * s}px, ${innerHeight / 2 + (y - 540 - e) * s}px) scale(${s})`;
+}
+
+// Its own way round, 10 s: a slow ellipse, low over the roots going out, high over the crowns coming back, lingering on the implant.
+function route(t) {
+  const a = t / 10 * TAU, b = a + .3 * Math.sin(2 * a);
+  return [1196 - 414 * Math.cos(b), 548 + 96 * Math.sin(b) + 26 * Math.cos(b)];
+}
+
+/* ---- The visitor's hand: the only thing remembered from one frame to the next ---- */
+const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches, stage = document.getElementById('stage');
+const hand = { on: 0, down: false, lift: 0, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, dx: 0, dy: 0, keys: new Map(), used: 0, at: 0 };
+let here = [0, 0], beat = 0, seen = -1;
+function take() { // carry on from wherever the loupe is now
+  const ms = performance.now();
+  if (hand.on < 1) Object.assign(hand, { on: 1, x: here[0], y: here[1], tx: here[0], ty: here[1], vx: 0, vy: 0, at: ms });
+  hand.used = ms; if (!beat) beat = requestAnimationFrame(tick);
+}
+function follow(ms) { // the loupe trails its target like a weight on a well damped spring (exact for any frame length)
+  const dt = Math.min(.05, (ms - hand.at) / 1000), w = quiet ? 90 : 11, e = Math.exp(-w * dt); hand.at = ms;
+  for (const [i, j] of hand.keys.values()) { hand.tx += i * 560 * dt; hand.ty += j * 560 * dt; }
+  hand.tx = clamp(hand.tx, 40, 1880); hand.ty = clamp(hand.ty, 40, 1040);
+  for (const [p, v, q] of [['x', 'vx', 'tx'], ['y', 'vy', 'ty']]) {
+    const d = hand[p] - hand[q], g = hand[v] + w * d;
+    hand[p] = hand[q] + (d + g * dt) * e; hand[v] = (hand[v] - w * g * dt) * e;
+  }
+  hand.lift = lerp(hand.down ? 1 : 0, hand.lift, Math.exp(-12 * dt));
+  if (hand.down || hand.keys.size) hand.used = ms;
+  if (ms - hand.used > 4000) hand.on = Math.max(0, hand.on - dt / 1.6);
+}
+function tick() { // the stage only draws while it plays; when it is paused this keeps the loupe moving until it settles
+  const s = window.__stage; beat = 0;
+  if (s.t === seen) s.redraw(); seen = s.t;
+  if (hand.down || hand.keys.size || hand.lift > .01 || Math.hypot(hand.x - hand.tx, hand.y - hand.ty, hand.vx, hand.vy) > .2) beat = requestAnimationFrame(tick);
+}
+const spot = e => { const s = Math.min(innerWidth / 1920, innerHeight / 1080); return [(e.clientX - innerWidth / 2) / s + 960, (e.clientY - innerHeight / 2) / s + 540]; };
+for (const el of [place, stage]) {
+  el.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    const [x, y] = spot(e); take(); hand.down = true; el.setPointerCapture(e.pointerId);
+    [hand.dx, hand.dy] = el === place ? [here[0] - x, here[1] - y] : [0, 0]; // pressed beside it: the loupe comes to the finger
+    hand.tx = x + hand.dx; hand.ty = y + hand.dy;
+  });
+  el.addEventListener('pointermove', e => { if (!hand.down) return; const [x, y] = spot(e); hand.tx = x + hand.dx; hand.ty = y + hand.dy; });
+  for (const end of ['pointerup', 'pointercancel']) el.addEventListener(end, () => { if (!hand.down) return; hand.down = false; hand.used = performance.now(); hand.tx += hand.vx * .1; hand.ty += hand.vy * .1; });
+}
+const WAY = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+place.addEventListener('keydown', e => { const d = WAY[e.key]; if (!d) return; e.preventDefault(); take(); if (!hand.keys.has(e.key)) { hand.tx += d[0] * 24; hand.ty += d[1] * 24; hand.keys.set(e.key, d); } });
+place.addEventListener('keyup', e => hand.keys.delete(e.key));
+place.addEventListener('blur', () => hand.keys.clear());
+
+Stage.run({ duration: 10, poster: 2.6, interactive: true, render(t) {
+  paint();
+  let [x, y] = route(t);
+  if (hand.on) { follow(performance.now()); const a = ease.inOut(hand.on); x = lerp(x, hand.x, a); y = lerp(y, hand.y, a); }
+  here = [x, y]; draw(x, y, hand.lift);
+} });
+</script>
+</body>
+</html>

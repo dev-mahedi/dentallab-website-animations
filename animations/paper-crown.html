@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crown in cut paper</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<div id="stage" role="img" aria-label="Layers of pink and red paper fall away to show a prepared tooth; a folded sheet opens into a white crown, slides straight down over the tooth and closes at its edge."></div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="paper.js"></script>
+<script>
+const { seg, lerp } = Stage, { tint, path, cut, paper, sprite, shadows, molar, put, turn, land } = Paper, D = Dental2D;
+const T = 9, S = 1.84, X = 960, Y = 874;                   // kit units to stage pixels; the crown margin is at -54
+const P = (d, m = 1, dx = 0) => path(d, X + dx * S, Y, S, S * m);
+const g = Paper.stage();
+
+const PITCH = 427;                                         // one tooth to the next: a touch under a crown's width, so contacts stay closed
+const NECK = 'M132-90C134-20 128 80 128 200L-128 200C-128 80-134-20-132-90Z';
+const room = paper(cut(P('M-700-700L700-700L700 300L-700 300Z')), tint.red, { seed: 4, edge: 0 });
+const neighbours = [-1, 1].map(m => paper(cut(P(D.crown + NECK, m, m * PITCH)), tint.deep, { seed: 60 + m, rough: .7 }));
+
+// ---- The prepared tooth: a tapered core standing on a shoulder, its margin pencilled in red as a lab does on a die
+const EDGE = 'M-128-54C-80-40 80-40 128-54';
+const base = paper(cut(P('M-128-54L-106-66L106-66L128-54L128-30L-128-30Z')), '#fff3dc', { seed: 31 });
+const core = paper(cut(P('M-106-66L-84-204C-80-224-66-234-44-226C-24-219-14-214 0-214C14-214 26-222 46-229C66-235 80-224 84-204L106-66C70-56-70-56-106-66Z')), '#e6cd9f', { seed: 33 });
+const face = paper(cut(P('M-101-68L-80-190C-76-205-64-211-44-204C-26-197-14-193-2-193C12-193 24-199 38-205C54-211 61-203 62-190L74-61C30-56-60-57-101-68Z')), '#f4e1ba', { seed: 35 });
+const pencil = paper(cut(P(EDGE.replace(/-54/g, '-58.5').replace(/-40/g, '-44.5') + 'L128-40L-128-40Z')), tint.red, { seed: 36, edge: 0 });
+const neck = paper(cut(P(EDGE + 'C126-20 118 0 116 20L116 200L-116 200L-116 20C-118 0-126-20-128-54Z')), tint.bone, { seed: 37 });
+
+// ---- The crown: white on the face, deep red on the back of the sheet
+const OUT = cut(P(D.crown));
+const crown = molar(d => P(d), ['#e3d6bd', '#f3eadb', tint.white]);
+const reverse = paper(OUT, tint.deep, { seed: 45, rough: .7 });
+const halves = [-1, 1].map(m => shadows(sprite(c => { c.save(); c.clip(P('M0-420L240-420L240 0L0 0Z', m)); c.fill(P(D.crown)); c.restore(); }))); // for their shadows while the sheet is folded
+const crease = sprite(c => { const l = c.createLinearGradient(X - 80, 0, X + 80, 0);
+  for (const [o, a] of [[0, 0], [.496, .10], [.5, .3], [.506, 0], [1, 0]]) l.addColorStop(o, `rgba(80,20,10,${a})`);
+  c.fillStyle = l; c.fill(P(D.crown)); });
+
+// ---- Gum: one scallop per tooth, each nearer sheet lower and a little wider
+const scallops = (dip, peak, wide, hug) => {
+  const h = PITCH / 2 * wide, v = dip - peak; let d = `M${-4 * h} ${dip}`;
+  for (let i = -2; i < 2; i++) { const p = (...a) => 'C' + a.map(([x, y]) => `${(i * 2 + x) * h} ${dip - y * v}`).join(' ');
+    d += hug ? p([.55, 0], [.76, .28], [.88, .72]) + p([.93, .94], [.97, 1], [1, 1]) + p([1.03, 1], [1.07, .94], [1.12, .72]) + p([1.24, .28], [1.45, 0], [2, 0])
+      : p([.5, 0], [.62, 1], [1, 1]) + p([1.38, 1], [1.5, 0], [2, 0]); }
+  return d + `L${4 * h} 860L${-4 * h} 860Z`; };
+const gum = [[-60, -154, 1, true, tint.petal], [0, -76, 1.06, false, tint.blush], [50, -10, 1.13, false, tint.coral], [92, 48, 1.22, false, tint.deep]]
+  .map(([dip, peak, wide, hug, color], i) => paper(cut(P(scallops(dip, peak, wide, hug))), color, { seed: 50 + i, rough: i > 2 ? .7 : 1 }));
+
+const smooth = x => x * x * (3 - 2 * x), HOME = 5.15;
+Stage.run({ duration: T, poster: 6.8, render(t) {
+  const c = 2 * Math.PI * t / T, drift = Math.sin(c), bob = Math.cos(c);
+  // The view tips up to meet the folded sheet and comes back down with it.
+  const look = 105 * (seg(t, 1.45, 2.65, smooth) - seg(t, 4.2, HOME, smooth));
+  const lay = (s, z, o = {}) => put(g, s, { ...o, x: (o.x || 0) + 16 * z * drift, y: (o.y || 0) + 5 * z * bob + look * (1 + .35 * z) });
+  const knock = t < HOME ? 0 : 2.5 * Math.exp(-8 * (t - HOME)) * Math.sin(20 * (t - HOME));
+
+  lay(room, -.6);
+  neighbours.forEach(s => lay(s, -.2, { h: 30 }));
+  [[base, 40], [core, 8], [face, 6], [pencil, 4], [neck, 4]].forEach(([s, h]) => lay(s, 0, { h }));
+
+  // The folded sheet drops in, opens like a page, then goes straight down onto the margin.
+  if (t > 1.6) {
+    const fall = 1 - land(t, 1.7, 1, .9), open = seg(t, 2.75, 4, x => x < .5 ? 2 * x * x : 1 - 2 * (1 - x) ** 2), down = seg(t, 4.2, HOME, smooth), angle = Math.PI * (1 - open);
+    const mid = Y - 214 * S, h = lerp(74, 5, down), at = { y: -88 * (1 - down) - 820 * fall + knock, k: lerp(1.03, 1, down), r: -.09 * fall, px: X, py: mid };
+    if (open === 1) put(g, crown, { ...at, h });
+    else {
+      const up = Math.sin(angle), wide = Math.cos(angle) - .5 * up;   // the flap's shadow falls away from the light by its own height
+      put(g, halves[1], { ...at, h, a: 0 });
+      if (wide > 0) put(g, halves[0], { ...at, kx: wide * at.k, lean: -.85 * up, h: lerp(30, h, wide), a: 0 });
+      put(g, crown, { ...at, dark: 0, from: X });
+      if (wide <= 0) put(g, halves[0], { ...at, kx: wide * at.k, lean: -.85 * up, h: 5 + 30 * up, a: 0, dark: .8 });
+      if (open === 0) put(g, reverse, { ...at, kx: -at.k, dark: 0, to: X });
+      else turn(g, crown, reverse, { hinge: X, to: X - 222 * S, angle, bend: .8 * up, y: at.y, k: at.k, eyeY: mid });
+    }
+    put(g, crease, { ...at, a: open * (1 - down), from: open < 1 ? X : undefined });
+  }
+
+  // Gum: the sheets fall away one by one at the start, tuck in once the crown is home, and rise again to close the loop.
+  gum.forEach((s, i) => {
+    const rise = seg(t, 7.75 + .12 * i, T - .1 * (3 - i), smooth), up = Math.max(1 - land(t, .17 * (3 - i), .95, .85), rise);
+    const tuck = land(t, HOME + .12 + .07 * i, .7) - rise;     // let go again on the way up, so every sheet ends exactly where it began
+    lay(s, .25 + .25 * i, { y: (58 - 12 * i) * (1 - tuck) - 1100 * up + knock, h: 20 + 5 * i + 40 * up });
+  });
+  g.light();
+} });
+</script>
+</html>

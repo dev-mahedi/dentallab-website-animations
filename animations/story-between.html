@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>You see the patient twice</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<style>#logo { position: absolute; left: 0; top: 0; width: 900px; }</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="One long sideways journey: a prepared tooth is scanned at the first visit, the crown is checked, designed, milled, fired, painted, inspected and driven through the night, and at the second visit it seats on the same tooth.">
+  <canvas id="view"></canvas>
+  <img id="logo" src="../shared/logo.svg" alt="">
+</div>
+<script src="../shared/three.iife.js"></script>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="../shared/dental3d.js"></script>
+<script>
+const { seg, lerp, clamp, rand } = Stage;
+const TAU = Math.PI * 2, DURATION = 30;
+const FLOOR = 800;   // one ground line runs through the whole scroll: floor, road and bench top
+
+/* ---------- 1. Timeline ---------- */
+// Where each scene stands in the world, and from when to when the crown rests there.
+const AT = { A: 0, V: 2800, D: 3860, M: 5030, F: 6010, B: 7230, Q: 8250, K: 9700, R: 13100 };
+const STAY = { A: [0, 3.9], V: [6.5, 8.1], D: [9.1, 10.75], M: [11.75, 13.1], F: [14.05, 15.35], B: [16.35, 17.95], Q: [18.9, 20.2], K: [21.1, 21.6], R: [24.85, 26.6] };
+const LAB = [1940, 9150], END = AT.R + 1010, LOGO = END + 960; // the painting ends just past the second room; the logo sits on the blank paper after it
+
+// Smooth curve through [time, value, speed] keys.
+function track(keys, t) {
+  let i = 0; while (i < keys.length - 2 && t > keys[i + 1][0]) i++;
+  const [t0, p0, v0 = 0] = keys[i], [t1, p1, v1 = 0] = keys[i + 1], h = t1 - t0, u = clamp((t - t0) / h);
+  return p0 + (p1 - p0) * u * u * (3 - 2 * u) + h * u * (1 - u) * (v0 * (1 - u) - v1 * u);
+}
+// The camera never stops: it slides DRIFT px either side of a scene while the crown rests there.
+const DRIFT = 44, camKeys = [], xKeys = [];
+for (const k in AT) {
+  const [a, b] = STAY[k], v = 2 * DRIFT / (b - a);
+  camKeys.push([a, AT[k] - DRIFT, v], [b, AT[k] + DRIFT, v]); xKeys.push([k === 'K' ? a - .14 : a, AT[k]], [b, AT[k]]); // it is over its box before the camera has settled
+  if (k === 'K') for (const list of [camKeys, xKeys]) list.push([22.3, AT.K + 455, 1300], [24, AT.K + 2665, 1300]); // the drive, at a steady speed
+}
+camKeys.push([27.7, LOGO], [DURATION, LOGO]);
+const camera = t => track(camKeys, t) - 200 * (1 - seg(t, 0, 1.3, 'out'));
+const heroX = t => track(xKeys, t);
+const SMALL = .3; // size of the crown in its box
+const heroK = t => track([[11.1, 1], [11.65, 1.22], [14.45, 1.22], [15.25, 1], [20.25, 1], [20.85, SMALL], [23, SMALL], [24.3, 1]], t); // milled a fifth oversize, shrinks to size in the furnace
+const heroY = t => t > 14.4 && t < 15.35 ? 500 + 130 * (1.22 - heroK(t)) // stands on the furnace tray while it shrinks
+  : track([[13.1, 500], [13.6, 470], [14.05, 500], [15.35, 528.6], [15.85, 480], [16.35, 520], [17.95, 520], [18.4, 480], [18.9, 506], [20.2, 506], [20.55, 636], [20.96, 526], [21.22, 632], [22.65, 632], [23.05, 520, -300], [24.1, 340], [24.85, 352], [25.45, 487], [25.6, 487], [25.9, 500]], t);
+const heroYaw = t => track([[3, 0], [6.5, -.25, .9], [6.7, 0, 3], [8.1, TAU, 1], [9.1, TAU, -2], [10.75, 0, -2], [11.7, 0], [15.35, 0], [16.35, .5, -.5], [17.95, -.35, -.5], [18.9, -.5], [20.2, -.3], [22.95, 0]], t);
+const BOXED = [20.98, 23.02]; // between these times the crown sits inside the red box
+const SCAN = [1.3, 2.9], MARK = [6.75, 8.1], DRAW = [9.05, 10.75], MILL = [11.75, 13.1];
+const scanX = t => lerp(-330, 620, seg(t, ...SCAN, 'linear')); // the scanner's way across the mouth mirror
+
+/* ---------- 2. Drawing helpers ---------- */
+const view = document.getElementById('view'), logo = document.getElementById('logo'), g = view.getContext('2d');
+const I0 = '#0a0b10', I1 = '#12141c', I2 = '#1b1e2a', I3 = '#2a2e3c', I4 = '#464b5b';                 // ink, dark to light
+const LAMP = '#ffd58a', AMBER = '#f3ab4a', CREAM = '#fbf3e2', SAND = '#e9d8b8', PAPER = '#f5f5f7', RED = '#fc2c22', RED2 = '#a2171b';
+const cache = {}, P = d => typeof d === 'string' ? cache[d] || (cache[d] = new Path2D(d)) : d;
+const F = (d, c) => { g.fillStyle = c; g.fill(P(d)); };
+const L = (d, c, w = 3) => { g.strokeStyle = c; g.lineWidth = w; g.stroke(P(d)); };
+const R = (x, y, w, h, c, r = 0) => { g.fillStyle = c; if (!r) return g.fillRect(x, y, w, h); g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+const O = (x, y, rx, c, ry = rx) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill(); };
+const poly = (pts, c) => { g.fillStyle = c; g.beginPath(); pts.forEach(p => g.lineTo(p[0], p[1])); g.fill(); };
+const at = (x, y, fn, s = 1, r = 0, flip = 1) => { g.save(); g.translate(x, y); if (r) g.rotate(r); g.scale(s * flip, s); fn(); g.restore(); };
+const fade = (a, fn) => { if (a <= .003) return; g.save(); g.globalAlpha *= Math.min(1, a); fn(); g.restore(); };
+const above = (y, fn) => { g.save(); g.beginPath(); g.rect(-9e4, -200, 2e5, y + 200); g.clip(); fn(); g.restore(); };
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, k) => { a = rgb(a); b = rgb(b); return '#' + a.map((v, i) => Math.round(lerp(v, b[i], clamp(k))).toString(16).padStart(2, '0')).join(''); };
+const glow = (x, y, r, c, a) => { const G = g.createRadialGradient(x, y, 0, x, y, r), n = rgb(c).join(); for (const [s, k] of [[0, 1], [.35, .52], [.7, .13], [1, 0]]) G.addColorStop(s, `rgba(${n},${a * k})`); g.fillStyle = G; g.fillRect(x - r, y - r, 2 * r, 2 * r); };
+// Lamp light in two nested hard-edged steps, like a screen print: from the lamp's rim p-q down to x1..x2 at height y.
+const beam = (p, q, x1, x2, y, a = .13, c = LAMP) => { for (const k of [0, .16]) fade(a, () => poly([[lerp(p[0], q[0], k), lerp(p[1], q[1], k)], [lerp(q[0], p[0], k), lerp(q[1], p[1], k)], [lerp(x2, x1, k), y], [lerp(x1, x2, k), y]], c)); };
+
+/* ---------- 3. The hero: the kit's crown and prepared tooth in three flat tones ---------- */
+const S = 30, TILT = .22, PY = 5, BOX = 720; // px per mm, view from slightly above, height of the pivot, picture size
+const gl = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+const lens = new THREE.OrthographicCamera(-BOX / 2, BOX / 2, BOX / 2, -BOX / 2, -3000, 3000), scene = new THREE.Scene(), turn = new THREE.Group();
+turn.rotation.x = TILT; scene.add(turn);
+const tones = list => list.map(h => new THREE.Color().setStyle(h, THREE.LinearSRGBColorSpace));
+const IVORY = tones(['#cdb99c', '#eee3cf', '#fffbf2', '#e6d9c2']), CHALK = tones(['#b7b5ae', '#dfddd6', '#fcfbf7', '#d2d0c9']), NEXT = tones(['#c6b295', '#e6dac4', '#f6eedd', '#dccfb7']), DENTIN = tones(['#b98f5e', '#e2c493', '#f5e0b8', '#caa371']), HOT = tones(['#f0953a', '#ffbd5c', '#ffe6ab', '#ffcf7a']), GHOST = tones(Array(4).fill('#ffcf86'));
+const LOOK = { heat: 0, stain: 0, lines: 0, grid: 0, from: 0, span: 9, face: 0 };
+// The kit's parts with a fuller neck, softer cusps and a little more height, so the crown reads at a glance in flat tones.
+// Crown, prepared tooth and scan all go through the same change, so they still fit each other.
+function shape(geo) {
+  const P = geo.attributes.position, N = geo.attributes.normal;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), r = Math.hypot(x, z) || 1e-6, v = clamp((y - 1.4) / 4.2), k = 1.16 - .16 * v * v * (3 - 2 * v), dk = -.96 * v * (1 - v) / 4.2;
+    const u = Math.max(0, (y - 5.6) / 1.6), w = Math.min(1, u), sum = u < 1 ? u ** 3 - u ** 4 / 2 : u - .5;
+    const nr = (N.getX(i) * x + N.getZ(i) * z) / r, n = [N.getX(i) / k, (N.getY(i) - r * dk / k * nr) / ((1 - .28 * w * w * (3 - 2 * w)) * 1.18), N.getZ(i) / k], l = Math.hypot(...n);
+    P.setXYZ(i, x * k, 1.4 + (y - .448 * sum - 1.4) * 1.18, z * k); N.setXYZ(i, n[0] / l, n[1] / l, n[2] / l);
+  }
+  return geo;
+}
+// Calm tone shapes: average the crown's surface directions over their neighbours, so small dents do not each get their own patch of light.
+function calm(geo, cols = 220, rows = 131) {
+  const N = geo.attributes.normal, q = N.array.slice();
+  for (let j = 0; j < rows; j++) for (let i = 0; i <= cols; i++) {
+    let x = 0, y = 0, z = 0; for (let b = -6; b <= 6; b++) for (let a = -10; a <= 10; a++) { const k = (clamp(j + b, 0, rows - 1) * (cols + 1) + (i + a + cols) % cols) * 3; x += q[k]; y += q[k + 1]; z += q[k + 2]; }
+    const l = Math.hypot(x, y, z); N.setXYZ(j * (cols + 1) + i, x / l, y / l, z / l);
+  }
+  return geo;
+}
+function mesh(geo, tone, round = 0) {
+  const uniforms = { T: { value: tone }, HOT: { value: HOT }, round: { value: round } }; for (const n in LOOK) uniforms[n] = { value: LOOK[n] };
+  const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, uniforms,
+    vertexShader: `varying vec3 n, b, p; varying vec2 q; varying float z;
+      void main() { p = position; q = uv; n = normalMatrix * normal; b = normalMatrix * vec3(p.x / 29., (p.y - 5.) / (p.y > 5. ? 24. : 15.), p.z / 27.); // b: the crown's walls as one simple rounded body
+        z = modelMatrix[0].z * p.x + modelMatrix[2].z * p.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }`,
+    fragmentShader: `varying vec3 n, b, p; varying vec2 q; varying float z;
+      uniform vec3 T[4], HOT[4]; uniform float round, heat, stain, lines, grid, from, span, face;
+      float over(float v, float e) { float w = fwidth(v) * .8; return smoothstep(e - w, e + w, v); }
+      vec3 paint(vec3 c[4], float d, float bounce) { return mix(mix(mix(c[0], c[3], bounce), c[1], over(d, .12 + .1 * (1. - round))), c[2], over(d, .72 + .08 * round)); }
+      void main() {
+        float a = atan(p.z, p.x), drawn = mod(a - from, 6.283185), groove = 0.;
+        if (drawn > span || face * z < 0.) discard;                                           // the part not drawn yet
+        vec3 N = normalize(gl_FrontFacing ? n : -n); if (round > .5) N = normalize(mix(normalize(b), N, .08 + .8 * smoothstep(6., 7.4, p.y)));
+        float d = dot(N, normalize(vec3(-.6, .62, .55))), bounce = over(dot(N, normalize(vec3(1., -.16, 0.))), mix(.84, .95, round));
+        for (int i = 0; i < 3; i++) { // grooves, like a pen line that thins out down the wall: two on the cheek side, one on the tongue side
+          float lo = i == 0 ? 4.9 : 5.9, t = clamp((p.y - lo) / (8.4 - lo), 0., 1.), x = i == 0 ? mix(-.8, -1.42, t * t) : i == 1 ? 2.02 + .1 * sin(t * 3.) : -.15;
+          groove = max(groove, step(0., i < 2 ? p.z : -p.z) * step(.001, t) * (1. - over(abs(p.x - x), .015 + .13 * t * t)));
+        }
+        groove *= round;
+        vec3 c = mix(paint(T, d, bounce), T[0] * mix(vec3(.96), vec3(.95, .88, .77), stain), groove);
+        c *= 1. - .09 * lines * (1. - over(abs(fract(p.y * 1.8) - .5), .1));                  // cutter marks
+        float neck = p.y + .1 * sin(a * 5.); c = mix(c, c * vec3(1., .965, .9), step(.01, stain) * .5 * (2. - over(neck, 1.4 + 2.6 * stain) - over(neck, 1.4 + 1.2 * stain))); // warmth painted on in two washes
+        vec2 g = q * vec2(44., 40.), w = fwidth(g), k = .5 - abs(fract(g) - .5);
+        c = mix(c, vec3(.62, .58, .52), grid * .5 * max(1. - smoothstep(0., w.x, k.x), 1. - smoothstep(0., w.y, k.y)));
+        c = mix(c, vec3(1., .84, .54), step(span, 6.28) * (1. - smoothstep(.03, .09, drawn))); // fresh edge under the stylus
+        gl_FragColor = vec4(mix(c, mix(paint(HOT, d, bounce), HOT[0], groove), heat), 1.);
+      }`
+  }));
+  m.tone = tone; m.visible = false; turn.add(m); return m;
+}
+const crownGeo = calm(shape(Dental3D.crown())), crown = mesh(crownGeo, IVORY, 1), block = mesh(new THREE.BoxGeometry(11.8, 1, 11.4), CHALK), prep = mesh(shape(Dental3D.prep()), DENTIN), nextL = mesh(crownGeo, NEXT, 1), nextR = mesh(crownGeo, NEXT, 1);
+// Draw meshes on the stage with their pivot at x, y. Each item is [mesh, look, place].
+function solid(items, x, y, k = 1) {
+  for (const m of turn.children) m.visible = false;
+  turn.scale.setScalar(S * k);
+  for (const [m, look = {}, { yaw = 0, dx = 0, dy = 0, h = 1 } = {}] of items) {
+    m.visible = true; m.position.set(dx, dy - PY, 0); m.rotation.y = yaw; m.scale.y = h;
+    const u = m.material.uniforms; u.T.value = look.tone || m.tone; for (const n in LOOK) u[n].value = look[n] ?? LOOK[n];
+  }
+  gl.render(scene, lens); g.drawImage(gl.domElement, x - BOX / 2, y - BOX / 2, BOX, BOX);
+}
+// The same view for things drawn in 2D: a point in mm -> offset on the stage, and depth towards the viewer.
+const sinT = Math.sin(TILT), cosT = Math.cos(TILT);
+const proj = (x, y, z, yaw = 0, k = 1) => { const c = Math.cos(yaw), s = Math.sin(yaw), Z = z * c - x * s; return [(x * c + z * s) * S * k, (Z * sinT - (y - PY) * cosT) * S * k, Z]; };
+// A point on the crown's outside: u runs from the margin (0) to the middle of the biting surface (1), a goes round.
+const skin = (u, a) => { const i = (Math.round(u * 130) * 221 + Math.round(((a / TAU % 1 + 1) % 1) * 220)) * 3, q = crownGeo.attributes.position.array; return [q[i], q[i + 1], q[i + 2]]; };
+
+/* The scan. Its nodes are rings from just below the margin up over the prepared tooth: they become the wire model.
+   Loose points in between, on the gum and on the two neighbours belong to the cloud only, and are gone once the model is trimmed. */
+const COLS = 26, scan = [], wires = [], margin = [];
+{
+  const ringOf = (geo, seg, j) => c => { const i = (j * (seg + 1) + ((c % seg) + seg) % seg) * 3; return Array.from(geo.attributes.position.array.slice(i, i + 3)); };
+  const coarse = shape(Dental3D.prep({ seg: COLS })), rings = [];
+  const foot = ringOf(coarse, COLS, 0), neck = ringOf(coarse, COLS, 1); rings.push(c => foot(c).map((v, i) => lerp(v, neck(c)[i], .45)));
+  for (const j of [1, 2, 3, 6, 11, 17, 23, 29, 35, 41, 47, 52, 56, 59, 62]) rings.push(ringOf(coarse, COLS, j));
+  const id = (r, c) => r * COLS + c % COLS;
+  rings.forEach((f, r) => { for (let c = 0; c < COLS; c++) { const j = r === 3 ? 0 : (rand(r * 31 + c * 17) - .5) * .5, a = f(c), b = f(c + Math.sign(j)); scan.push({ node: true, p: a.map((v, i) => lerp(v, b[i], Math.abs(j))) }); } });
+  for (let r = 0; r < rings.length - 1; r++) for (let c = 0; c < COLS; c++) wires.push([id(r, c), id(r, c + 1)], [id(r, c), id(r + 1, c)], [id(r, c), id(r + 1, c + 1)]);
+  for (let n = 0; n < 700; n++) {
+    const r = Math.floor(rand(n + 50) ** .8 * (rings.length - 1)), c = Math.floor(rand(n + 900) * COLS), u = rand(n + 2000), v = rand(n + 4000);
+    const [a, b, d, e] = [id(r, c), id(r, c + 1), id(r + 1, c), id(r + 1, c + 1)].map(i => scan[i].p);
+    scan.push({ p: a.map((_, i) => lerp(lerp(a[i], b[i], u), lerp(d[i], e[i], u), v)) });
+  }
+  for (let n = 0; n < 420; n++) { const a = rand(n + 6000) * TAU, u = rand(n + 7000), r = 4.5 + 2.6 * u; scan.push({ p: [r * Math.cos(a), 1.2 - 1.5 * u * u + 2.2 * Math.cos(a) ** 2 * Math.sin(Math.PI * Math.min(1, u * 1.15)), r * Math.sin(a)] }); } // gum, higher between the teeth
+  for (let n = 0; n < 900; n++) { const [x, y, z] = skin(.15 + .8 * rand(n + 8000), rand(n + 9000) * TAU), s = n % 2 ? 1 : -1, p = [s * (10.5 - Math.abs(x)), y, z]; if (z > -1 && Math.hypot(...proj(...p).slice(0, 2)) < 236) scan.push({ p }); } // the sides of the neighbours
+  scan.forEach((s, i) => { s.r = rand(i * 3 + 1); s.q = rand(i * 5 + 2); });
+  const m = ringOf(prep.geometry, 160, 3); for (let i = 0; i < 160; i++) margin.push(m(i));
+}
+// The margin line between two angles, near side or far side.
+function marginLine(x, y, a0, a1, yaw, k, near, c, w) {
+  const d = new Path2D(); let pen = false;
+  for (let i = Math.round(a0 / TAU * 160); i <= a1 / TAU * 160; i++) { const [px, py, z] = proj(...margin[(i % 160 + 160) % 160], yaw, k); if (z >= 0 !== near) { pen = false; continue; } pen ? d.lineTo(x + px, y + py) : d.moveTo(x + px, y + py); pen = true; }
+  L(d, c, w);
+}
+
+/* ---------- 4. People, hands and lamps ---------- */
+const FACE = 'M66 24C48 34 30 62 24 92C20 100 28 104 24 112C16 126 4 134-2 143C-4 150 8 152 12 154C8 160 6 164 10 170C6 176 10 182 14 186C12 194 14 206 20 216C28 232 60 236 88 229';
+const HEAD = FACE + 'L124 262L186 214C192 180 200 150 200 110C200 40 150 0 110 2C96 4 82 10 66 24Z';
+const HAIR = 'M58 34C76 6 120-14 164 6C210 28 222 86 206 132C198 160 190 184 184 204C168 196 150 178 146 150C142 124 128 116 112 118C104 100 112 84 104 66C92 56 74 48 58 34Z';
+const BEARD = 'M20 196C40 190 70 186 100 160C120 150 140 150 150 168C150 210 130 250 90 262C50 268 24 246 16 214Z';
+// A technician in the dark, facing left. Only the lamp draws the face.
+function person({ hair = 0, loupes = 0, tip = -.2, light = LAMP, body: [b1, b2] = [I3, I2] }) {
+  F('M104 214C108 262 96 292 72 316C42 346 30 420 26 760L424 760C430 600 424 470 374 384C338 322 262 284 206 262C186 250 176 236 176 206Z', b1);
+  F('M176 236C196 258 236 272 262 286C236 330 200 368 150 408C120 370 96 336 82 306C98 290 108 262 106 232Z', b2);
+  L('M100 292C70 318 40 350 28 440', light, 3); L('M206 262C262 284 330 316 366 372', I4, 3);
+  at(120, 236, () => {
+    g.translate(-120, -236); F(HEAD, b1); F(HAIR, I0); if (hair === 1) O(228, 74, 38, I0); if (hair === 2) F(BEARD, I0);
+    L(FACE, light, 4); L('M112 118C128 116 142 124 146 150', I4, 3);
+    if (loupes) { L('M24 84L196 74', I4, 6); R(-26, 84, 46, 26, I4, 5); R(-34, 88, 12, 18, light, 3); }
+  }, 1, tip);
+}
+const SKIN = ['#f3d6a4', '#c0915a', '#6d4a30', '#fbf1dc', '#b9a27c'], GLOVE = ['#e6ecef', '#aebac3', '#4a5563', '#f8fafb', '#2e3a52']; // light, shade, line, cuff, sleeve
+const finger = (d, c, l, w) => { L(d, l, w + 5); L(d, c, w); };
+// Holding a thin tool like a pen. The tool's tip is at 0,0 and its shaft runs up to the right.
+function penHand(tool, [a, b, l, cuff, sleeve]) {
+  F('M288-130L900 330L620 640L250 40Z', sleeve);
+  finger('M196 22C172 44 138 42 118 22', b, l, 28); finger('M206-8C176 16 138 12 108-14', b, l, 30); finger('M210-40C176-8 132-12 98-42', b, l, 31);
+  F('M150-122C176-150 214-146 250-122L318-66L262 40C236 50 204 44 184 26C160 2 146-60 150-122Z', a);
+  F('M262 40C236 50 204 44 184 26C178 18 172 8 168-4C200 14 240 4 290-14Z', b);
+  L('M168-132C190-146 222-140 250-122L318-66M262 40C240 48 214 46 196 36', l, 2.5);
+  tool();
+  finger('M196-110C172-134 146-132 124-108C110-92 98-78 86-62', a, l, 29); F('M182-122C200-132 232-116 236-92C222-72 196-82 182-96Z', a);
+  finger('M206-30C184-58 146-62 100-50', a, l, 31); F('M196-46C214-50 236-30 232-8C216 0 196-14 186-26Z', a);
+  L('M91-72C95-70 98-67 99-63M104-42C102-47 103-53 107-57', l, 2);
+  F('M288-142C318-126 344-98 352-66C340-28 318 6 284 40C268 44 256 34 250 22C276 2 298-28 304-60C300-90 280-112 262-124C264-140 276-148 288-142Z', cuff);
+}
+// Fist round a handle that points right and ends at x = reach; the arm comes from the left.
+function gripHand([a, b, l, cuff, sleeve], reach, arm = '-1400-240L-1400 330') {
+  F(`M-196-66L${arm}L-190 74Z`, sleeve);
+  F('M-206-52C-170-66-130-74-96-72L-30-60L-20 60L-110 70C-150 70-186 62-206 50Z', b);
+  L(`M-150 6L${reach} 0`, '#76818b', 19); L(`M-150 3L${reach}-3`, '#dfe5e8', 11);
+  finger('M-104-22C-92 6-96 34-112 52', b, l, 31); finger('M-72-30C-58 4-62 38-80 60', b, l, 33); finger('M-37-34C-21 4-25 42-45 66', a, l, 35); finger('M1-34C19 2 15 38-7 62', a, l, 35);
+  F('M-206-52C-170-68-130-78-92-78C-50-80-10-72 14-54C22-40 10-28-8-26L-104-14C-130 0-160 30-206 34Z', a);
+  L('M14-54C-10-72-50-80-92-78C-130-78-170-68-206-52M-104-14C-124-4-140 14-150 30', l, 2.5);
+  finger('M-120-46C-84-60-40-56 34-34', a, l, 33); F('M-150-60C-120-74-96-70-84-58L-96-34L-150-24Z', a); L('M44-44C48-38 48-30 44-24', l, 2);
+  F('M-226-72C-206-78-190-72-188-58C-182-20-182 24-190 62C-192 76-210 80-228 74C-222 26-220-24-226-72Z', cuff);
+}
+const rim = (x, y, r) => [-1, 1].map(s => [x + s * 58 * Math.cos(r) - 28 * Math.sin(r), y + s * 58 * Math.sin(r) + 28 * Math.cos(r)]); // the two ends of a lampshade's opening
+function lampHead(x, y, r) {
+  at(x, y, () => { R(-13, -66, 26, 18, I3, 5); F('M-17-52L17-52C22-34 54-8 62 26C40 16-40 16-62 26C-54-8-22-34-17-52Z', I4); O(0, 27, 59, LAMP, 11); O(0, 27, 26, '#fff6de', 6); L('M-17-52C-22-34-54-8-62 26', AMBER, 3); }, 1, r);
+}
+function twinLamp(x) { // one stand, two heads: it lights the bench on both sides
+  R(x - 66, FLOOR - 14, 132, 14, I4, 7); R(x - 6, 420, 12, 368, I4); L(`M${x - 232} 176L${x} 420L${x + 232} 176`, I4, 9); O(x, 420, 15, I3); O(x, 420, 6, LAMP); lampHead(x - 214, 214, .6); lampHead(x + 214, 214, -.6);
+}
+const stand = (y, r) => { F(`M${-r * .42} ${y + 20}L${r * .42} ${y + 20}L${r * .6} 800L${-r * .6} 800Z`, I3); O(0, y + 11, r, I0, r * .22); O(0, y, r, I4, r * .22); O(0, y, r * .94, I2, r * .205); };
+const pendant = (x, y) => { L(`M${x} 82L${x} ${y - 60}`, I3, 5); lampHead(x, y, 0); };
+
+// A working hand: 0 while it works from a to b, 1 when it is below the bench.
+const away = (t, a, b) => 1 - seg(t, a - .45, a, 'out') + seg(t, b, b + .4, 'in');
+
+/* ---------- 5. The two visits: one room, drawn twice in different light ---------- */
+const EVENING = { wall: '#e2b26c', low: '#c98f4d', rail: '#f2d39c', patch: '#f7d899', skyA: '#e98a45', skyB: '#ffd993', hill: '#8f5a3c', floor: '#7a4a2c', cloth: '#6f4f43', cloth2: '#5c4038', wood: '#a86f3c', skew: -.42, px: 300, hands: [2.97, 4.19], leaves: 4 };
+const MORNING = { wall: '#efe9dc', low: '#dcd2bf', rail: '#ffffff', patch: '#fffdf7', skyA: '#d5e0e6', skyB: '#fbfbfa', hill: '#a9b3b0', floor: '#a98d6c', cloth: '#7f8ea0', cloth2: '#67768a', wood: '#c3b196', skew: .42, px: 250, hands: [4.63, 5.24], leaves: 7 };
+const archPath = new Path2D(); for (const t of Dental2D.arch()) archPath.addPath(new Path2D(t.d), new DOMMatrix().translateSelf(t.x, t.y).rotateSelf(t.rot));
+const plant = (n, c) => { for (let i = 0; i < n; i++) { const s = i % 2 ? 1 : -1, y = -18 - i * 15, x = s * (26 + i % 3 * 5); L(`M0 0C${s * 2} ${y * .5} 0 ${y}${s * 6} ${y - 8}`, c, 3.5); F(`M${s * 5} ${y}C${x * .5} ${y - 26} ${x} ${y - 26} ${x * 1.25} ${y - 22}C${x} ${y - 4} ${x * .6} ${y + 4} ${s * 5} ${y}Z`, c); } };
+
+function chair(o) { // the patient in the chair; origin on the floor under the column
+  R(-78, -14, 176, 14, I2, 7); F('M-30-12L44-12L30-74L8-116L-52-116L-30-66Z', I3);
+  F('M-196-262C-176-282-150-276-128-262C-96-242-60-216-30-206C-4-200 40-214 84-232C112-242 134-232 150-218L262-166C276-160 276-142 262-138L236-136L120-176L20-150L-60-150L-190-214Z', o.cloth);
+  g.save(); g.translate(-206, -268); g.rotate(-1.02); g.scale(-.3, .3); g.translate(-120, -236); F(HEAD, '#c08f6c'); F(HAIR, I2); g.restore(); // head tipped back, looking up at the lamp
+  F('M-188-274C-160-284-128-266-104-248L-124-196C-150-204-176-224-190-240Z', '#f8f1e2');
+  L('M-150-248C-140-214-112-196-84-192L-36-206', o.cloth2, 22); O(-30, -207, 13, '#c08f6c');
+  F('M236-172L262-160C284-150 290-176 296-190C302-196 310-190 308-180L296-138C290-126 270-124 236-136Z', I1);
+  F('M-214-250C-196-262-176-246-160-236L-30-166C-10-156 20-158 60-172C100-186 130-180 160-164L262-122C276-114 268-96 252-100L150-134C120-146 100-144 70-134C30-120-10-118-46-132L-186-200C-206-212-226-238-214-250Z', I3);
+  L('M-206-248C-190-250-176-240-160-232L-30-162C-10-152 20-154 60-168C100-182 130-176 160-160L256-120', I4, 4);
+  at(-240, -262, () => R(-14, -40, 26, 74, I3, 13), 1, -.98); L('M-52-146C-54-188-40-198-14-198L48-198', I2, 12);
+}
+function room(o) { // x = 0 is the middle of the mirror, y in stage pixels
+  R(-900, 58, 1800, 760, I0); R(-880, 80, 1760, 720, o.wall);
+  for (let n = 0; n < 6; n++) { const y = 150 + (n >> 1) * 142, x = o.px + n % 2 * 132, k = q => x + (q - 150) * o.skew; poly([[k(y), y], [k(y) + 118, y], [k(y + 128) + 118, y + 128], [k(y + 128), y + 128]], o.patch); } // low sun one way in the evening, the other way in the morning
+  R(-880, 612, 1760, 188, o.low); R(-880, 606, 1760, 8, o.rail);
+  R(-806, 128, 336, 424, o.rail, 4);
+  g.save(); g.beginPath(); g.rect(-790, 144, 304, 392); g.clip();
+  const sky = g.createLinearGradient(0, 144, 0, 536); sky.addColorStop(0, o.skyA); sky.addColorStop(1, o.skyB); g.fillStyle = sky; g.fillRect(-790, 144, 304, 392);
+  if (o === EVENING) O(-576, 450, 46, '#fff3cf');
+  F('M-796 500C-736 440-676 470-616 480C-556 490-516 450-476 462L-476 540L-796 540Z', o.hill); g.restore();
+  R(-643, 144, 10, 392, o.rail); R(-790, 270, 304, 8, o.rail); R(-790, 402, 304, 8, o.rail); R(-822, 548, 368, 16, o.rail, 4);
+  at(-536, 548, () => { plant(o.leaves, mix('#4d5a45', o.hill, .25)); if (o === MORNING) { O(8, -138, 15, CREAM); O(8, -138, 6, AMBER); } F('M-24-34L24-34L18 0L-18 0Z', mix(o.wood, I3, .35)); }); // it has grown, and flowered, by the second visit
+  R(-806, 650, 380, 150, o.wood, 6); R(-812, 640, 392, 14, o.rail, 4); L('M-616 666L-616 786M-646 720L-646 740M-586 720L-586 740', mix(o.wood, I0, .35), 4);
+  R(-396, 196, 112, 142, o.rail, 3); at(-340, 224, () => F(archPath, mix(o.low, I3, .35)), .16);
+  at(780, 212, () => { O(0, 0, 50, I3); O(0, 0, 43, CREAM); for (let i = 0; i < 12; i++) at(0, 0, () => R(-1.5, -38, 3, 8, I3), 1, i * TAU / 12); at(0, 0, () => R(-3, -24, 6, 28, I2, 3), 1, o.hands[0]); at(0, 0, () => R(-2, -34, 4, 38, I2, 2), 1, o.hands[1]); });
+  L('M650 80L650 150L530 206L462 262', I3, 9); O(650, 150, 11, I2); O(530, 206, 10, I2);
+  beam([392, 286], [490, 328], 296, 440, 562, .28, '#fffbee'); at(446, 288, () => { F('M-54 14C-50-30 50-30 54 14Z', I3); R(-54, 12, 108, 10, '#fffbee', 5); }, 1, .42);
+  at(566, FLOOR, () => chair(o), .92);
+  R(-900, FLOOR, 1800, 14, o.floor);
+}
+// What the mouth mirror shows: the prepared tooth between its neighbours.
+const GUM_TOP = '-300 650C-254 646-232 626-216 606C-200 576-174 552-158 552C-146 552-137 584-119 605C-100 646 100 646 119 605C137 584 146 552 158 552C174 552 200 576 216 606C232 626 254 646 300 650';
+function mirror(t, scanning) {
+  O(16, 520, 280, 'rgba(20,16,20,.22)'); O(0, 500, 278, '#8e979f'); O(0, 500, 272, '#eef2f3'); O(0, 500, 260, '#59636d');
+  g.save(); g.beginPath(); g.arc(0, 500, 256, 0, TAU); g.clip();
+  R(-300, 200, 600, 600, '#33262b'); F('M-300 330C-180 270 180 270 300 330L300 200L-300 200Z', '#4a333a');
+  F('M-300 610C-240 600-190 560-156 520C-120 560-90 590 0 590C90 590 120 560 156 520C190 560 240 600 300 610L300 800L-300 800Z', '#9c6458');
+  solid([[nextL, { stain: 1 }, { dx: -10.5, dy: -.1, yaw: .1 }], [nextR, { stain: 1 }, { dx: 10.5, dy: -.1, yaw: -.2 }], [prep]], 0, 500);
+  F(`M${GUM_TOP}L300 800L-300 800Z`, '#cf9484'); at(0, 24, () => L(`M${GUM_TOP}`, '#deaa98', 5));
+  if (scanning) { // the scanner passes over, and points stay behind where it has looked
+    const x = scanX(t);
+    beam([x - 34, 338], [x + 34, 338], x - 78, x + 78, 720, .26, '#fff4d6');
+    F(`M${x + 58} 336C${x + 66} 300 ${x + 44} 276 ${x + 8} 268L${x - 330} 196L${x - 350} 290L${x - 60} 338Q${x} 350 ${x + 58} 336Z`, '#f4f6f7'); L(`M${x - 90} 262L${x - 104} 318`, '#aeb8c0', 4); R(x - 40, 332, 80, 9, '#ffe9b3', 4);
+  }
+  g.restore(); L('M-196 330A256 256 0 0 1-70 254', 'rgba(255,255,255,.5)', 9);
+}
+function visit(t, o) {
+  room(o);
+  at(0, o === MORNING ? 900 * (1 - seg(t, 23.6, 24.75, 'out')) : 0, () => { // at the second visit you raise the mirror again
+    mirror(t, o === EVENING && t < SCAN[1] + .1); at(-408, 684, () => gripHand(GLOVE, 172), 1, -.424); at(0, 500, () => R(262, -13, 34, 26, '#59636d', 6), 1, 2.717);
+  });
+}
+
+/* ---------- 6. The night outside ---------- */
+const layer = (x0, p, c, fn) => { g.save(); g.translate(960 + (x0 - c) * p, 0); fn(); g.restore(); }; // p < 1 is further away, p > 1 is nearer; everything lines up when the camera is at x0
+const hills = (y, amp, f, n, x0, x1) => { let d = `M${x0} 802`; for (let x = x0; x <= x1; x += 24) d += `L${x} ${(y + amp * Math.sin(x * f + n) + amp * .45 * Math.sin(x * f * 2.3 + n * 2)).toFixed(1)}`; return new Path2D(d + `L${x1} 802Z`); };
+const farHills = hills(610, 46, .0031, 1, -1800, 2800), midHills = hills(690, 34, .0042, 4, -2400, 3200);
+function moon(x, y, r, k) { // k: 0 new, 1 full. It is thin at the first visit and full by the second.
+  O(x, y, r, '#232735'); g.fillStyle = '#f6e9cb'; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, Math.PI / 2); g.ellipse(x, y, r * Math.abs(1 - 2 * k), r, 0, Math.PI / 2, -Math.PI / 2, k < .5); g.fill();
+}
+const duskAt = c => 1 - seg(c, 600, 2300, 'linear'), dawnAt = c => seg(c, AT.K + 900, AT.R - 500, 'linear');
+const dawnMix = (night, rose, day, k) => k < .5 ? mix(night, rose, k * 2) : mix(rose, day, k * 2 - 1); // through a rose sky, so it never turns grey
+function sky(c) {
+  const dusk = duskAt(c), dawn = dawnAt(c), G = g.createLinearGradient(0, 0, 0, FLOOR);
+  [['#141722', '#2a2433', '#4d5a7c', '#dfe5e6'], ['#1a1e2b', '#6b3f3c', '#b08f9c', '#efeae0'], ['#262b3a', '#d98a4c', '#f2b98a', '#f8ecd6']].forEach((n, i) => G.addColorStop(i / 2, dawnMix(mix(n[0], n[1], dusk), n[2], n[3], dawn)));
+  g.fillStyle = G; g.fillRect(0, 0, 1920, FLOOR);
+  fade(1 - Math.max(dusk * .8, dawn * 1.6), () => { for (let i = 0; i < 70; i++) O(((rand(i) * 2100 - c * .02) % 2100 + 2100) % 2100, rand(i + 99) * 520, 1 + rand(i + 7) * 1.4, '#cfd3df'); });
+}
+const miniChair = c => { F('M-90-20L-60-40L10-8L70-14L120 4L116 14L64 2L20 10L20 30L-6 30L-6 8Z', c); L('M40-90L10-70L-20-60', c, 6); O(-22, -58, 9, c); };
+function practice(x, w, h, lit, body, s = 1) { // someone is still in
+  at(x, FLOOR, () => { R(-w / 2, -h, w, h, body); R(-w / 2 - 14, -h - 12, w + 28, 14, body); R(-w * .34, -h * .74, w * .42, h * .42, lit, 3); R(-w * .14, -h * .74, 5, h * .42, body); at(-w * .06, -h * .32, () => miniChair(body), w / 520); R(w * .2, -h * .5, w * .16, h * .5, mix(body, '#000000', .35)); O(w * .33, -h * .27, 2.5, lit); }, s);
+}
+const far = (list, lit, body) => { for (const [x, y, s] of list) at(x, y - FLOOR * s, () => practice(0, 230, 140, lit, body), s); };
+const tree = (x, c, h = 78, w = 44) => { R(x - 5, 640, 10, 160, c); O(x, 600, w, c, h); };
+// The scan leaves the first practice by wire.
+const POSTS = [[888, 236], [1210, 168], [1600, 168], [LAB[0], 236]];
+const wireY = x => { let i = 0; while (i < 2 && x > POSTS[i + 1][0]) i++; const [a, b] = [POSTS[i], POSTS[i + 1]], u = clamp((x - a[0]) / (b[0] - a[0])); return lerp(a[1], b[1], u) + 150 * u * (1 - u); };
+const wirePath = new Path2D(); for (let x = POSTS[0][0]; x <= LAB[0]; x += 16) wirePath.lineTo(x, wireY(x));
+function firstNight(c) {
+  const d = duskAt(c);
+  layer(1500, .1, c, () => moon(300, 196, 54, .2));
+  layer(1500, .35, c, () => F(farHills, mix('#1f2331', '#5b3b3d', d)));
+  layer(1500, .62, c, () => { F(midHills, mix('#151823', '#2a2028', d)); far([[-420, 742, .5], [120, 728, .42], [640, 748, .55]], AMBER, '#0e1018'); });
+  layer(0, 1, c, () => {
+    F('M1046 800L1052 640L1066 640L1070 800Z', I0); O(1060, 560, 92, I0, 118); O(1112, 610, 60, I0, 66);
+    for (const [x, y] of POSTS.slice(1, 3)) { L(`M${x} 800L${x} ${y - 24}`, I0, 14); L(`M${x - 54} ${y - 4}L${x + 54} ${y - 4}`, I0, 9); O(x, y - 8, 7, I4); }
+    L(wirePath, mix('#5a6075', '#2b2028', d), 3);
+  });
+}
+function secondNight(c) {
+  const d = dawnAt(c), body = dawnMix('#0c0e15', '#3a3a50', '#66706d', d);
+  layer(11200, .1, c, () => fade(1 - d * .7, () => O(-380, 210, 62, '#f6e9cb')));
+  layer(11200, .35, c, () => F(farHills, dawnMix('#1f2331', '#8b7c94', '#cdd1ce', d)));
+  layer(11200, .62, c, () => { F(midHills, dawnMix('#151823', '#5f5a74', '#a7aeac', d)); far([[-1180, 744, .5], [-760, 746, .62], [-360, 736, .5], [60, 742, .66], [520, 742, .5], [900, 748, .6]], mix(LAMP, '#f7efdf', d), dawnMix('#0e1018', '#45435b', '#7c8386', d)); });
+  layer(11200, 1, c, () => { for (const [x, w, h] of [[-760, 330, 226], [80, 380, 250]]) practice(x, w, h, LAMP, body); for (const x of [-1080, -500, -430, 470, 640]) tree(x, body, 78 + x % 13, 44); });
+}
+// The lab's red box, 0 = open, 1 = closed. Origin: middle of its floor.
+function boxBack(lid) { at(-66, -92, () => { R(0, -20, 132, 20, RED, 3); R(0, -4, 132, 4, RED2); }, 1, -1.95 * (1 - lid)); R(-62, -92, 124, 92, '#7d1115'); R(-55, -92, 110, 88, CREAM); }
+function boxFront() { R(-66, -88, 132, 88, RED, 3); R(-66, -14, 132, 14, RED2, 3); R(-26, -58, 52, 26, CREAM, 2); }
+const lidAt = t => seg(t, 21.2, 21.5) * (1 - seg(t, 22.4, 22.75));
+const vanX = t => 149 + (t < STAY.K[0] ? AT.K : t < 23 ? heroX(t) : track([[23, heroX(23), 1300], [23.95, AT.K + 1965]], t)); // it brakes at the door while the crown goes on inside
+const mark = document.createElement('canvas'); mark.width = mark.height = 160; // the round mark from the logo, for the van's side
+logo.addEventListener('load', () => { const m = mark.getContext('2d'); m.drawImage(logo, 0, 0, 160 * 1366 / 366, 160); m.clearRect(147, 54, 13, 70); m.clearRect(149, 0, 11, 24); }); if (logo.complete) logo.dispatchEvent(new Event('load')); // without the edge of the first letter
+function van(t) {
+  const x = vanX(t);
+  at(x, FLOOR, () => {
+    fade(1 - dawnAt(x), () => beam([322, -154], [322, -118], 640, 1010, 0, .13)); F('M-318-58L-318-292Q-318-322-288-322L126-322Q156-322 172-300L232-210L300-188Q322-180 322-154L322-58Z', RED);
+    F('M-318-96L322-96L322-58L-318-58Z', RED2); F('M136-300L160-290L214-210L136-210Z', I2); F('M136-300L160-290L172-272L136-250Z', '#4a5364');
+    L('M122-300L122-74M122-196L236-196', RED2, 3); R(134, -182, 34, 8, RED2, 4); O(52, -206, 50, CREAM); g.drawImage(mark, 10, -247, 82, 82);
+    R(-280, -292, 262, 186, '#f7d694', 12); R(-280, -126, 262, 20, '#c98f45'); L('M-256-292L-256-126M-42-292L-42-126', '#e2b569', 5);
+    at(-149, -126, () => { boxBack(lidAt(t)); if (t > BOXED[0] && t < BOXED[1]) solid([[crown, { stain: 1 }, { yaw: heroYaw(t) }]], 0, heroY(t) - FLOOR + 126, heroK(t)); boxFront(); });
+    for (const w of [-206, 214]) { O(w, -46, 62, '#7d1115'); O(w, -44, 46, I0); O(w, -44, 23, SAND); at(w, -44, () => { for (let i = 0; i < 5; i++) O(13 * Math.sin(i * TAU / 5), 13 * Math.cos(i * TAU / 5), 4, I3); }, 1, x / 46); }
+    R(308, -150, 16, 34, '#fff0c4', 6); R(-326, -84, 14, 18, '#7d1115', 3);
+  });
+}
+
+/* ---------- 7. The lab at night, cut open like a doll's house ---------- */
+const stone = (x, y) => at(x, y, () => { F('M-46 0L-42-22L42-22L46 0Z', I3); F('M-40-22C-40-40-24-42-20-30C-16-44 0-44 2-31C6-44 22-42 24-30C28-40 40-38 40-22Z', I4); }); // a stone model of a few teeth
+const shelf = (x, y, w) => { R(x, y, w, 9, I3); R(x + 18, y + 9, 6, 26, I2); R(x + w - 24, y + 9, 6, 26, I2); };
+function caseSheet(k) { // which tooth, and four things to confirm before anything is made
+  L('M0-388L0-176', I3, 4); R(-17, -196, 34, 26, I4, 4); R(-112, -178, 224, 330, '#b59f78', 4); R(-116, -182, 224, 330, CREAM, 4);
+  at(-4, -158, () => F(archPath, '#d9c8a5'), .22); at(48, -100, () => R(-15, -15, 30, 30, RED, 8), .62, .2);
+  for (let i = 0; i < 4; i++) { const y = 10 + i * 32, q = clamp(k * 4 - i); L(`M-92 ${y}L-74 ${y}L-74 ${y + 18}L-92 ${y + 18}Z`, '#8c7a5c', 2.5); L(`M-56 ${y + 9}L${[70, 40, 84, 54][i]} ${y + 9}`, '#cdbb97', 6);
+    if (q > 0) { g.save(); g.beginPath(); g.rect(-100, y - 24, 48 * q, 60); g.clip(); L(`M-92 ${y + 6}L-82 ${y + 18}L-60 ${y - 10}`, RED, 5); g.restore(); } }
+}
+const heatAt = t => seg(t, 14.15, 14.7) * (1 - seg(t, 15.45, 16.5));
+const levelAt = t => lerp(9.6, .4, seg(t, ...MILL, x => x * (1.35 - .35 * x)));               // how far down the block has been cut, in mm
+function cutterAt(t) { // the cutter circles the crown at that level
+  const h = levelAt(t), a = 1.2 + (t - MILL[0]) * 15; let u = 0; while (u < .7 && skin(u, a)[1] < h) u += .02;
+  const r = Math.hypot(skin(u, a)[0], skin(u, a)[2]) + .35; return proj(r * Math.cos(a), h, r * Math.sin(a), 0, 1.22);
+}
+function cutter(x, y) {
+  R(x - 46, 196, 92, Math.max(20, y - 170 - 196), I3, 6); R(x - 46, 196, 7, Math.max(20, y - 170 - 196), I4, 3); F(`M${x - 34} ${y - 176}L${x + 34} ${y - 176}L${x + 20} ${y - 120}L${x - 20} ${y - 120}Z`, I4); R(x - 9, y - 122, 18, 70, '#8f97a3'); R(x - 5, y - 54, 10, 50, '#c3cad3'); O(x, y - 7, 8, '#e3e8ec');
+}
+const brushAt = t => { const s = (t - 16.4) * 7, p = proj(...skin(.1 + .06 * Math.sin(s), 2.15 + .3 * Math.sin(s * .5))); return [p[0], p[1]]; };
+const loupeAt = t => [track([[18.7, 86], [20.2, -74, -40], [20.7, 60]], t), track([[18.7, 604], [20.2, 622, 60], [20.7, 1290]], t)]; // already in place when the crown arrives under it
+
+const SCENES = {
+  V: { // case verification: the scan turns on a stand while the margin is marked in red
+    wall() { shelf(560, 300, 330); stone(630, 300); stone(740, 300); stone(840, 300); shelf(560, 430, 330); R(600, 372, 70, 58, I2, 4); R(690, 384, 96, 46, I3, 4); R(800, 364, 60, 66, I2, 4); },
+    back(t) {
+      glow(60, 470, 660, AMBER, .34); beam(...rim(90, 190, 0), -330, 560, FLOOR); pendant(90, 190);
+      at(-452, 196, () => person({ hair: 2, tip: -.2 }), 1.04, 0, -1);
+      stand(678, 196);
+      const d = new Path2D(), a = heroYaw(t); for (let i = 0; i < 48; i++) { const q = i * TAU / 48 - a, r = i % 4 ? 170 : 160; d.moveTo(178 * Math.cos(q), 678 + 38.5 * Math.sin(q)); d.lineTo(r * Math.cos(q), 678 + r * .216 * Math.sin(q)); } L(d, I4, 2.5);
+      at(384, 296, () => caseSheet(seg(t, 6.9, 8.1, 'linear')), .84, .03);
+    },
+    front(t) { const [x, y] = proj(...margin[Math.round(2.1 / TAU * 160)]), q = away(t, ...MARK);
+      at(x - 200 * q, 500 + y + 600 * q, () => penHand(() => { L('M12-9L330-240', RED2, 14); L('M13-11L330-242', RED, 8); F('M0 0L8-13L18-4Z', '#e8c892'); }, SKIN), .86, 0, -1); }
+  },
+  D: { // digital design: the crown is drawn on the scan, between its neighbours and under the opposing bite
+    back(t) {
+      glow(0, 430, 760, '#8fa3c8', .16); L('M0 730L0 770M-110 800L-70 768L70 768L110 800', I4, 12); R(-520, 136, 1040, 600, I4, 18); R(-511, 145, 1022, 582, '#25304a', 12);
+      const d = new Path2D(); for (let x = -462; x < 511; x += 49) { d.moveTo(x, 145); d.lineTo(x, 727); } for (let y = 182; y < 727; y += 49) { d.moveTo(-511, y); d.lineTo(511, y); } L(d, '#2d3956', 2);
+      g.setLineDash([10, 9]); const n = '#8d99b8'; at(-316, 640, () => L(Dental2D.crown, n, 3.6), .78); at(316, 640, () => L(Dental2D.crown, n, 3.6), .78);
+      at(0, 296, () => L('M-240-90C-230-10-190 12-140 30C-100 44-84 8-44 6C-6 4 20 48 66 44C120 40 170 20 214-8C234-24 240-60 240-90', n, 3.6), .8); g.setLineDash([]);
+      at(452, 206, () => person({ tip: -.14, light: '#dfe8f4', body: [I1, I0] }), 1.04);
+    },
+    front(t) { const u = .03 + .5 * (.5 - .5 * Math.cos((t - DRAW[0]) * 9)), [x, y] = proj(...skin(u, .96)), q = away(t, DRAW[0], DRAW[1] - .05);
+      at(x + 200 * q, 500 + y + 600 * q, () => penHand(() => { L('M0 0L22-16', CREAM, 5); L('M22-16L330-240', '#7f8799', 13); L('M30-26L330-244', '#c6cad4', 4); }, SKIN), .86); }
+  },
+  M: { // milling: a chalky block, cut from the top down
+    wall() { R(470, 150, 190, 250, I3, 4); R(480, 160, 170, 230, '#1f2638'); moon(570, 236, 30, .55); R(561, 160, 8, 230, I3); R(480, 268, 170, 8, I3); },
+    back(t) {
+      glow(0, 430, 640, '#e9dfc8', .24); beam([-250, 212], [250, 212], -350, 350, FLOOR, .1, '#fff3d8');
+      for (const x of [-420, 360]) { R(x, 130, 60, 670, I3); R(x + 7, 130, 5, 670, I4); for (let y = 250; y < 780; y += 90) O(x + 36, y, 5, I1); }
+      R(-450, 112, 900, 92, I3, 10); R(-450, 112, 900, 7, I4, 3); R(-280, 200, 560, 9, '#fff0cf', 4); for (let x = -400; x <= 400; x += 160) O(x, 150, 6, I1);
+      F('M-78 668L78 668L110 800L-110 800Z', I4); R(-120, 660, 240, 16, '#8f97a3', 4); O(0, 798, 30 + 190 * seg(t, ...MILL), '#d8d5cc', 9); // chalk collects on the bench
+    }
+  },
+  F: { // sintering: the kiln comes down over the crown, and it shrinks by about a fifth
+    back(t) {
+      const heat = heatAt(t), up = 330 * (1 - seg(t, 13.7, 14.2) * (1 - seg(t, 15.3, 15.8))); glow(0, 480, 760, AMBER, .5 * heat);
+      F('M-150 716L150 716L176 800L-176 800Z', I3); above(700, () => { g.translate(0, -up);
+        L('M-120 240L-120-400M120 240L120-400', I4, 6); F('M-310 700L-310 300Q-310 226-236 226L236 226Q310 226 310 300L310 700Z', I3);
+        const brick = new Path2D(); for (let y = 268, i = 0; y < 700; y += 36, i++) for (const s of [-1, 1]) { brick.moveTo(s * 306, y); brick.lineTo(s * 256, y); brick.moveTo(s * (i % 2 ? 290 : 272), y); brick.lineTo(s * (i % 2 ? 290 : 272), y + 36); } L(brick, I4, 2.5);
+        F('M-252 700L-252 330Q-252 280-202 280L202 280Q252 280 252 330L252 700Z', mix('#0d0c10', '#7a3512', heat)); fade(heat, () => glow(0, 500, 330, '#ffb648', .85));
+        for (const s of [-1, 1]) L(`M${s * 240} 300L${s * 240} 596Q${s * 240} 608 ${s * 229} 608Q${s * 218} 608 ${s * 218} 596L${s * 218} 300`, mix(I4, '#fff0bd', heat), 8);
+        L('M-252 700L-252 330Q-252 280-202 280L202 280Q252 280 252 330L252 700', mix(I4, AMBER, heat), 4); });
+      R(-262, 694, 524, 24, I4, 6); R(-214, 668, 428, 28, '#cfc8ba', 6); R(-214, 684, 428, 12, '#a39c8d', 5); for (let i = 0; i < 26; i++) O(-196 + i * 15.7, 667 - 4 * rand(i), 8, i % 2 ? '#e9e4d8' : '#d6d0c2');
+      if (t > 14.3 && t < 15.7) fade(.3 * seg(t, 14.35, 14.6) * (1 - seg(t, 15.3, 15.6)), () => solid([[crown, { tone: GHOST }]], 0, 500, 1.22)); // its size before firing
+    }
+  },
+  B: { // finishing: the last colour goes on by hand
+    wall() { R(-170, 140, 400, 12, I4, 4); for (let i = 0; i < 9; i++) at(-144 + i * 43, 152, () => { R(-3, 0, 6, 30, I4); F('M-11 28C-16 46-13 70 0 74C13 70 16 46 11 28Z', mix('#f3ead6', '#b98a52', i / 8)); }); shelf(520, 440, 300); R(560, 380, 40, 60, I3, 6); R(616, 396, 52, 44, I2, 6); stone(740, 440); },
+    back(t) {
+      glow(10, 460, 680, AMBER, .4); beam(...rim(296, 214, .6), -430, 200, FLOOR);
+      at(-424, 120, () => person({ hair: 1, loupes: 1, tip: -.36 }), 1.1, 0, -1);
+      stand(646, 150);
+      R(150, 782, 170, 14, '#e6dcc6', 6); for (const [x, c] of [[176, '#b9772f'], [212, '#7a4526'], [248, '#d9a85c'], [286, '#8f97a3']]) O(x, 783, 13, c, 6);
+    },
+    front(t) { const [x, y] = brushAt(t), q = away(t, 16.5, 17.95);
+      at(x - 200 * q, 520 + y + 600 * q, () => penHand(() => { L('M0 0L16-12', '#6b4a30', 5); F('M-4 3C4-2 10-10 18-19L26-11C18-4 8 2-4 3Z', '#7a4a2a'); L('M22-16L52-38', '#c9ced6', 9); L('M52-38L330-240', '#5a3a2c', 9); }, SKIN), .95, 0, -1); }
+  },
+  Q: { // quality control: a loupe passes along the margin
+    wall() { shelf(-700, 470, 330); for (const x of [-640, -540, -440]) at(x, 470, () => { R(-40, -56, 80, 56, RED2, 3); R(-40, -56, 80, 14, '#7d1115', 3); R(-14, -34, 28, 14, '#c9b48e', 2); }); shelf(-700, 330, 330); stone(-630, 330); stone(-520, 330); stone(-420, 330); },
+    back(t) {
+      glow(-20, 470, 660, AMBER, .34); beam(...rim(-296, 214, -.6), -200, 430, FLOOR); twinLamp(-510); // shared with the finishing bench
+      at(450, 176, () => person({ hair: 0, loupes: 0, tip: -.26 }), 1.06);
+      stand(632, 150);
+    },
+    front(t, hx) { const [x, y] = loupeAt(t), a = .12, r = 158, Z = 1.75, cx = Math.cos(a), sx = Math.sin(a);
+      at(x + cx * 430, y + sx * 430, () => gripHand(SKIN, 285, '-560 330L-330 560'), .92, a, -1); O(x, y, r + 14, '#3b4150'); O(x, y, r + 9, '#aab2bd'); O(x, y, r, '#2b241d');
+      g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.clip(); glow(x, y, r * 1.4, AMBER, .5); O(x - x * Z, y + (632 - y) * Z, 150 * Z, I4, 33 * Z); O(x - x * Z, y + (632 - y) * Z, 141 * Z, I2, 31 * Z);
+      solid([[crown, { stain: 1 }, { yaw: heroYaw(t) }]], x + (hx - x) * Z, y + (heroY(t) - y) * Z, Z); L(`M${x - 60} ${y}L${x + 60} ${y}M${x} ${y - 60}L${x} ${y + 60}` + [-40, -20, 20, 40].map(d => `M${x + d} ${y - 7}L${x + d} ${y + 7}M${x - 7} ${y + d}L${x + 7} ${y + d}`).join(''), 'rgba(40,30,20,.38)', 2);
+      g.restore(); g.strokeStyle = 'rgba(255,255,255,.65)'; g.lineWidth = 8; g.beginPath(); g.arc(x, y, r - 14, 3.5, 4.4); g.stroke(); }
+  }
+};
+function lab(c, t) {
+  const near = k => Math.abs(AT[k] - c) < 1950, [a, b] = LAB;
+  layer(0, 1, c, () => { R(a, 58, b - a, 760, I0); R(a + 24, 80, b - a - 48, 720, I1); });
+  g.save(); g.beginPath(); g.rect(960 + a + 24 - c, 80, b - a - 48, 720); g.clip();
+  for (const k in SCENES) if (near(k) && SCENES[k].wall) layer(AT[k], .86, c, () => SCENES[k].wall(t));
+  layer(0, 1, c, () => { for (let x = a + 200; x < b; x += 220) R(x, 80, 10, 26, I0); });
+  for (const k in SCENES) if (near(k)) layer(AT[k], 1, c, () => SCENES[k].back(t));
+  g.restore();
+  layer(0, 1, c, () => { // the bench, lit where the lamps reach it
+    R(a, FLOOR, b - a, 300, I0); R(a, FLOOR, b - a, 16, I3); R(a, FLOOR, b - a, 3, I4); for (let x = a + 120; x < b; x += 270) L(`M${x} 840L${x} 1080`, '#141721', 3);
+    for (const [k, dx, w, n, q] of [['V', 90, 420, LAMP, .5], ['D', 0, 460, '#8fa3c8', .3], ['M', 0, 350, '#fff0cf', .5], ['F', 0, 330, AMBER, .15 + .85 * heatAt(t)], ['B', -90, 380, LAMP, .55], ['Q', 90, 380, LAMP, .5]]) for (const s of [1, .6]) fade(q, () => R(AT[k] + dx - w * s, FLOOR, 2 * w * s, 16, n, 8));
+  });
+}
+
+/* ---------- 8. The crown on its way: one object, always changing ---------- */
+function drawScan(t, x0, y0) {
+  const gone = seg(t, 10.7, 11.3); if (t < SCAN[0] || gone === 1) return;
+  const X = heroX(t), yaw = heroYaw(t), lift = seg(t, 3, 3.9), fly = seg(t, 3.7, 4.7) * (1 - seg(t, 5.5, 6.5)), wire = seg(t, 6.2, 7.1, 'linear'), bar = scanX(t);
+  const onWire = x => seg(x, 260, 880) * (1 - seg(x, LAB[0], LAB[0] + 540)), path = x => x < POSTS[0][0] ? lerp(500 - 46 * lift, 236, seg(x, 200, 880)) : x > LAB[0] ? lerp(236, 500, seg(x, LAB[0], LAB[0] + 560)) : wireY(x);
+  const pts = scan.map(s => { const [lx, ly, z] = proj(...s.p, yaw), wx = X + lx * (1 - fly) + (s.r - .5) * 1250 * fly, k = onWire(wx) * fly; return { z, x: wx - X + x0, y: path(wx) + ly * (1 - k) + (s.q - .5) * 10 * k, on: lx < bar - 12 || t > SCAN[1] }; });
+  fade(1 - gone, () => {
+    if (wire > 0) for (const near of [false, true]) { // the far side of the wire model is fainter
+      const d = new Path2D(); for (const [a, b] of wires) { const p = pts[a], q = pts[b], k = clamp(wire * 1.8 - scan[a].r * .8); if (p.z + q.z > -.6 === near && k > 0) { d.moveTo(p.x, p.y); d.lineTo(lerp(p.x, q.x, k), lerp(p.y, q.y, k)); } }
+      L(d, near ? 'rgba(255,226,170,.85)' : 'rgba(255,213,138,.22)', near ? 1.8 : 1.3);
+    }
+    const loose = 2.1 * (1 - seg(t, 6.6, 7.2)), d = new Path2D(); pts.forEach((p, i) => { const r = scan[i].node ? 2.6 : loose; if (p.on && r > .1) d.rect(p.x - r, p.y - r, r * 2, r * 2); }); F(d, '#ffe6b0');
+  });
+  const m = seg(t, ...MARK, 'linear'), a = 2.1 + yaw; // the red margin line grows from under the pencil as the model turns
+  if (m) for (const near of [false, true]) fade(1 - gone, () => marginLine(x0, y0, m < 1 ? 2.1 + heroYaw(MARK[0]) : a - TAU, a, yaw, 1, near, near ? RED : 'rgba(252,44,34,.4)', 6));
+}
+function chips(t, x0) { // chalk dust thrown off the cutter
+  const d = new Path2D(); for (let i = 0; i < 90; i++) { const b = MILL[0] + i * .0145, q = (t - b) / .55; if (q <= 0 || q >= 1) continue; const [x, y] = cutterAt(b), px = x + (rand(i) - .5) * 300 * q, py = Math.min(796, 500 + y - 90 * rand(i + 9) * q + 420 * q * q), r = (1.6 + 3 * rand(i + 5)) * (1 - q * .5); d.moveTo(x0 + px + r, py); d.arc(x0 + px, py, r, 0, TAU); }
+  F(d, '#f1eee5');
+}
+function hero(t, c) {
+  const x = 960 + heroX(t) - c, y = heroY(t), k = heroK(t), yaw = heroYaw(t), bx = 960 + AT.M - c;
+  if (t > BOXED[0] && t < BOXED[1]) return; // drawn by the van
+  if (t < DRAW[0]) return drawScan(t, x, y);
+  if (t < 11.4) { // the surface is laid on as the model turns under the stylus: far half, scan, near half
+    const span = TAU * seg(t, ...DRAW, 'linear') , look = { grid: 1, from: .96 + yaw, span: span >= TAU ? 9 : span }, place = { yaw };
+    solid([[crown, { ...look, face: -1 }, place]], x, y, k); drawScan(t, x, y); solid([[crown, { ...look, face: 1 }, place]], x, y, k);
+    if (t > DRAW[0]) marginLine(x, y, 0, TAU, yaw, k, true, RED, 6);
+    return;
+  }
+  const cut = seg(t, ...MILL, 'linear'), milled = seg(t, MILL[0], MILL[0] + .15), heat = heatAt(t), look = { tone: t > 14.9 ? IVORY : CHALK, lines: milled * (1 - seg(t, 14.4, 15)), heat, stain: seg(t, 16.4, 17.9, 'linear') };
+  if (t < MILL[0]) solid([[crown, { grid: 1 }, { yaw }]], x, y, k);
+  else if (cut < 1) { const h = levelAt(t), [px, py, z] = cutterAt(t); if (z < 0) cutter(bx + px, y + py); solid([[crown, look, { yaw }], [block, {}, { yaw: .3, h: h - .4, dy: (h + .4) / 2 }]], x, y, k); if (z >= 0) cutter(bx + px, y + py); chips(t, bx); }
+  else solid([[crown, look, { yaw }]], x, y, k);
+  if (t < MILL[0] + .3) { if (t < MILL[0]) solid([[block, {}, { yaw: .3, h: 9.2, dy: 5 }]], bx, 500, 1.22); fade(.45 * (1 - seg(t, MILL[0], MILL[0] + .3)), () => solid([[crown, { grid: 1 }, { yaw }]], x, y, k)); } // the design seen inside the block
+  const shut = seg(t, 25.85, 26.25); if (shut && t < 26.6) fade(1 - seg(t, 26.25, 26.6), () => marginLine(x, y, Math.PI / 2 - 1.5 * shut, Math.PI / 2 + 1.5 * shut, 0, 1, true, '#fffaf0', 5)); // closed all the way along the margin
+}
+
+/* ---------- 9. Words ---------- */
+const WORDS = [
+  [.35, 2.7, 60, 'You see the patient twice.'], [2.85, 4.25, 44, 'Scan'], [4.45, 6.7, 60, 'This is what happens in between.'],
+  [6.85, 8.7, 44, 'Case verification'], [8.9, 11.1, 44, 'Digital design'], [11.3, 15.6, 44, 'Milling and finishing'],
+  [15.85, 19, 54, 'Designed, milled, and hand-finished', 'by certified technicians.'], [19.15, 20.8, 44, 'Quality control'], [21, 24, 44, 'Delivery'], [24.6, 27, 44, 'Seat']];
+function words(t) {
+  g.textAlign = 'center';
+  for (const [a, b, size, ...lines] of WORDS) if (t > a && t < b) { const i = seg(t, a, a + .4, 'out'), o = seg(t, b - .3, b, 'in');
+    fade(Math.min(i, 1 - o), () => { g.font = `600 ${size}px Inter`; g.letterSpacing = size > 50 ? '-1px' : '0px'; g.fillStyle = CREAM; lines.forEach((s, n) => g.fillText(s, 960 + 40 * (1 - i) - 40 * o, 940 + (n - (lines.length - 1) / 2) * 68)); }); }
+}
+
+/* ---------- 10. One frame ---------- */
+const grain = document.createElement('canvas'); grain.width = grain.height = 256; // paper tooth, made once
+{ const q = grain.getContext('2d'), im = q.createImageData(256, 256); for (let i = 0; i < 65536; i++) { const v = rand(i) > .5 ? 255 : 0; im.data.set([v, v, v, 19 * rand(i + 7e4)], i * 4); } q.putImageData(im, 0, 0); }
+let scale = 0;
+function resize() { // draw at the size the stage is really shown, so it stays sharp and wastes no pixels
+  const k = clamp(Math.ceil(Math.min(innerWidth / 1920, innerHeight / 1080) * devicePixelRatio * 4) / 4, .5, 2);
+  if (k === scale) return; scale = k; view.width = 1920 * k; view.height = 1080 * k; gl.setPixelRatio(k); gl.setSize(BOX, BOX, false);
+}
+function render(t) {
+  resize(); g.setTransform(scale, 0, 0, scale, 0, 0); g.lineCap = g.lineJoin = 'round'; g.globalAlpha = 1;
+  const c = camera(t); R(0, 0, 1920, 1080, PAPER);
+  g.save(); g.beginPath(); g.rect(0, 0, 960 + END - c, 1080); g.clip();
+  sky(c); if (c < 3200) firstNight(c); if (c > 7800) secondNight(c); R(0, FLOOR, 1920, 280, I0);
+  if (c > 1100 && c < 10000) lab(c, t);
+  if (c > 8000) layer(0, 1, c, () => van(t));
+  if (c < 1900) layer(AT.A, 1, c, () => visit(t, EVENING));
+  if (c > 10700) layer(AT.R, 1, c, () => visit(t, MORNING));
+  hero(t, c);
+  above(FLOOR, () => { for (const k in SCENES) if (Math.abs(AT[k] - c) < 1950 && SCENES[k].front) layer(AT[k], 1, c, () => SCENES[k].front(t, heroX(t) - AT[k])); });
+  words(t); g.restore();
+  fade(1 - seg(t, 0, .5, 'linear'), () => R(0, 0, 1920, 1080, PAPER)); // opens from the paper the logo leaves behind
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.translate(-Math.round(c * scale) % 256, 0); g.fillStyle = g.createPattern(grain, 'repeat'); g.fillRect(-256, 0, 1920 * scale + 512, 1080 * scale); g.restore();
+  logo.style.transform = `translate(${960 + LOGO - c - 450}px, 420px)`; logo.style.opacity = 1 - seg(t, 29.7, 29.98, 'linear');
+}
+// Everything stops for a moment on the seated crown: it is what the whole night was for.
+const HOLD = { at: 26.6, for: 1.2 };
+Stage.run({ duration: DURATION + HOLD.for, render: t => render(t < HOLD.at ? t : Math.max(HOLD.at, t - HOLD.for)), poster: 2.2 });
+</script>
+</body>
+</html>

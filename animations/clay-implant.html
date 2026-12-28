@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clay: screw-retained implant crown</title>
+<link rel="stylesheet" href="../shared/brand.css">
+</head>
+<body>
+<div id="stage" role="img" aria-label="Clay stop-motion: a crown joined to its abutment waddles up to a cut-open block of jaw, hops onto the implant inside it, a screw winds down through the crown, a small ball of clay seals the hole, and then it all undoes itself.">
+  <canvas></canvas>
+</div>
+<script src="../shared/three.iife.js"></script>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental3d.js"></script>
+<script src="clay.js"></script>
+<script>
+const { cut, sculpt, box, turn, thread, clay, matter, studio, lump, boil, put, at, film } = Clay, { clamp, lerp, rand } = Stage;
+const POSES = 120;
+const set = studio({ look: [1.6, 11.5, 0], distance: 81, tilt: 31, turn: -9, focus: -4 });
+const red = matter('#d92e25'), pink = matter('#e9a79d'), cream = matter('#f0e3cd'), steel = matter('#a3b3c2'), bone = matter('#d6b68e'), ivory = matter('#e9d9bd'), filling = matter('#e9d7b6');
+
+// ---- The jaw, cut through the middle of the implant like a slice of cake. The implant platform sits at bone level, y = 0. ----
+const X = -6, TOP = 12;                                // where the implant stands, and how high its platform is above the table
+const jaw = new THREE.Group(), inner = new THREE.Group(); inner.position.y = TOP; jaw.add(inner); set.scene.add(jaw);
+// Side view of the ridge: square at the cut face, round at the back. Each layer is the same outline, grown a little, with room for the implant.
+const outline = (y, z) => { const a = y + 6.5, b = -z - 3.5, r = a > 0 && b > 0 ? 4 : .5, p = Math.abs(a) - 5.45 + r, q = Math.abs(b) - 3.9 + r; return Math.hypot(Math.max(p, 0), Math.max(q, 0)) + Math.min(Math.max(p, q), 0) - r; };
+const layer = (from, to) => (x, y, z) => { const o = outline(y, z); let d = cut(cut(o - to(x, z), o - from + .15, .3), Math.max(Math.hypot(x, z) - 1.75, -2.5 - y), .3); d = cut(d, -z, .5); d = cut(d, y + 10.4, .5); return cut(d, 12 - Math.abs(x), .5); };
+const LOW = [-12.6, -11, -11];
+// Spongy bone: little pits poked into the cut face, darker inside.
+const pits = Array.from({ length: 95 }, (_, i) => [lerp(-11.3, 11.3, rand(i + 1)), lerp(-9.6, -1.9, rand(i + 201)), lerp(.3, .72, rand(i + 401) ** 1.6)]);
+const pit = (x, y, z, nx, ny, nz) => { let d = 0; if (nz > .6) for (const [a, b, r] of pits) { const q = Math.hypot(x - a, y - b) / r; if (q < 1) d = Math.max(d, r * .8 * (1 - q * q)); } return d; };
+const jawParts = [
+  lump(clay(sculpt(layer(-99, () => 0), LOW, [12.6, -.5, .6]), { lump: .14, wave: 4, dents: 6, seed: 3, boil: .02, press: pit, tint: (...p) => 1 - pit(...p) * .75 }), bone, inner),
+  lump(clay(sculpt(layer(0, () => .95), LOW, [12.6, .6, .6]), { lump: .1, wave: 4, seed: 5, boil: .02 }), ivory, inner),
+];
+// Gum: fuller either side of the gap, with a funnel where the crown comes through.
+const ridge = layer(.95, (x, z) => 2.6 + .6 * Math.exp(-(((Math.abs(x) - 7) / 2.2) ** 2)) * Math.exp(-((z / 5) ** 2)));
+const gum = (x, y, z) => cut(ridge(x, y, z), Math.hypot(x, z) - 2.35 - clamp(y / 2.2, 0, 1.4) * 1.75, .5);
+jawParts.push(lump(clay(sculpt(gum, LOW, [12.6, 3.8, .6]), { lump: .15, wave: 4.5, dents: 9, dent: .2, size: 1.9, seed: 8, boil: .025 }), pink, inner));
+lump(clay(sculpt((x, y, z) => box(x, y - .75, z + 3.6, 15.5, .75, 7.6, .7), [-16.4, -.5, -11.8], [16.4, 2, 4.6], .3), { lump: .2, wave: 5, dents: 14, dent: .2, size: 1.8, seed: 11, boil: 0 }), red, jaw);
+
+// ---- Titanium parts and the crown. Everything lines up at the platform centre. ----
+const merge = (...parts) => THREE.mergeGeometries(parts.map(g => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv'); g.deleteAttribute('normal'); return g; }));
+const core = y => lerp(1.95, 1, clamp((-y - .9) / 7.5) ** 1.5);
+jawParts.push(lump(clay(merge(
+  thread({ top: -.8, bottom: -8.5, core, depth: .62, pitch: 1.5 }), turn([[0, -9.1], [.75, -9], [1.1, -8.3], [.9, -7.6], [0, -7.6]]), turn([[0, -1.3], [1.9, -1.3], [2.25, -1.05], [2.25, 0], [1.3, 0], [1.25, -1.1], [0, -1.1]], .3),
+), { lump: .07, wave: 2, dents: 7, dent: .12, size: 1, seed: 2, boil: .02 }), steel, inner));
+
+const FACE = .2;                                       // turned a little, so the camera looks along the groove into the screw hole
+const FOOT = 1.7;                                      // the abutment's peg, which it stands on when out of the implant
+const unit = new THREE.Group(); set.scene.add(unit);
+const unitParts = [
+  lump(clay(turn([[0, -FOOT], [1.1, -FOOT], [1.2, -.1], [2.05, 0], [2.2, .2], [2.4, .6], [3, 1.05], [3.25, 1.4], [2.7, 1.8], [2.2, 4.9], [1.1, 5.3], [1.05, 3], [0, 3]], .35), { lump: .05, wave: 2, dents: 3, dent: .08 }), steel, unit),
+  lump(clay(Dental3D.crown({ hole: true, seg: 110 }), { lump: .1, wave: 3.2, dents: 7, dent: .15, size: 1.6, seed: 6, keep: (x, y, z) => clamp((y - 1.4) / 1.6, .15, 1) * clamp((Math.hypot(x, z) - 1) / .8, .2, 1) }), cream, unit),
+];
+const ring = (r, y) => a => { const q = typeof r === 'function' ? r(a) : r; return [q * Math.cos(a), y, q * Math.sin(a)]; }, SIXTH = Math.PI / 3;
+const hex = r => a => r * Math.cos(SIXTH / 2) / Math.cos((a % SIXTH) - SIXTH / 2);
+const screw = lump(clay(merge(
+  Dental3D.loft([ring(.001, 2.7), ring(.6, 2.75), ring(.98, 3.15), ring(1.05, 3.5), ring(1.05, 4), ring(1.05, 4.4), ring(.95, 4.62), ring(.8, 4.68), ring(hex(.7), 4.62), ring(hex(.64), 4.2), ring(hex(.6), 3.8), ring(.001, 3.75)], 72),
+  turn([[0, -5], [.4, -4.95], [.58, -4.5], [.58, 2.9], [0, 2.9]], .35), thread({ top: -1, bottom: -4.7, core: () => .55, depth: .32, pitch: .8 }),
+), { lump: .04, wave: 1.5, dents: 2, dent: .06, size: .8, seed: 9 }), steel, set.scene);
+const R = 1.35, ball = lump(clay(new THREE.IcosahedronGeometry(R, 14), { lump: .1, wave: 1.4, dents: 3, dent: .12, size: .9, seed: 4 }), filling, set.scene);
+
+// ---- Performance. Each actor has its own clock u, in poses, so the undoing can overlap. ----
+const back = (i, from, to, a, b) => i < from ? i : i >= to ? b : lerp(a, b, (i - from) / (to - from));   // plays a..b (b < a) between two poses
+const between = (list, u) => { const n = Math.min(list.length - 1, Math.max(0, u)), i = Math.floor(n); return lerp(list[i], list[Math.min(i + 1, list.length - 1)], n - i); };
+const jerk = (u, n) => rand(Math.round(u) * 7 + n) - .5;                                                  // hands never repeat a move exactly
+// A leap goes up first, then over, and comes straight down. over: share of the distance covered at each pose. up: height at each pose.
+const leap = (u, a, b, over, up) => { const k = between([0, ...over, 1], u); return [lerp(a[0], b[0], k), between([a[1], ...up, b[1]], u), lerp(a[2], b[2], k)]; };
+
+function crownAt(u) {
+  if (u < 20) {                                        // waddle: rock on the peg, shuffle forward between rocks
+    const step = u / 4, side = Math.sin(step * Math.PI), x = 43 - 26 * (step + .12 * Math.sin(step * 2 * Math.PI)) / 5, rz = side * .17;
+    return [x, FOOT * Math.cos(rz) + 1.1 * Math.abs(Math.sin(rz)) + .45 * Math.abs(Math.cos(step * Math.PI)), -1 + jerk(u, 1) * .2, { rz, ry: FACE + side * .2 }];
+  }
+  if (u < 24) { const s = at(u, 20, [.95, 1.02, .85, .78]); return [17, FOOT * s, -1, { s, ry: FACE }]; }
+  if (u < 31) return [...leap(u - 23, [17, FOOT, -1], [X, TOP, 0], [.05, .2, .46, .74, .92, .99, 1], [6.4, 12.4, 16.3, 17.2, 17, 15.7, 13.4]), { ry: FACE, rz: at(u, 24, [0, .08, .16, .13, .07, .02, 0]), s: at(u, 24, [1.2, 1.12, 1.04, 1, 1.02, 1.06, 1.1]) }];
+  return [X, TOP, 0, { ry: FACE, s: at(u, 31, [.85, .92, 1.03, .99, 1]) }];
+}
+function screwAt(u) {
+  if (u < 34) {                                        // pogo in on its tip, three hops
+    const hop = Math.max(0, (u - 22) / 4), n = Math.floor(hop), k = hop - n;
+    return [41 - 8.4 * hop, 5 * (k ? 1 : .86) + 13 * k * (1 - k), 5, { rz: .1 - .16 * k, ry: -n, s: k ? 1.06 : .86 }];
+  }
+  if (u < 37) { const s = at(u, 34, [.88, .84, .76]); return [15.8, 5 * s, 5, { s, ry: -3 }]; }
+  if (u < 44) return [...leap(u - 36, [15.8, 5, 5], [X, TOP + 5.2, 0], [.04, .18, .42, .7, .92, 1, 1], [11, 17.4, 21.8, 24, 24.3, 22.6, 19.8]), { ry: -3, rz: at(u, 37, [.02, .16, .34, .34, .16, .03, 0]), s: at(u, 37, [1.2, 1.12, 1.04, 1, 1, 1.04, 1.08]) }];
+  const k = clamp((u - 46) / 16), drop = u < 46 ? at(u, 44, [5.1, 5.4]) : 5.4 * (1 - k);                 // clockwise from above, and down
+  return [X, TOP + drop, 0, { ry: -3 - k * 3.4 * 2 * Math.PI, s: at(u, 44, [.92, 1.02, 1]) }];
+}
+function ballAt(u) {
+  if (u < 62) { const k = clamp((u - 48) / 13), x = 38 - 22 * (1 - (1 - k) ** 1.7); return [x, R, 4, { rz: (16 - x) / R }]; }
+  if (u < 65) { const s = at(u, 62, [.94, .82, .68]); return [16, R * s, 4, { s }]; }
+  if (u < 72) return [...leap(u - 64, [16, R, 4], [X, TOP + 7.8, 0], [.05, .2, .44, .72, .93, 1, 1], [7, 14, 19.4, 22.6, 23.6, 22.8, 21]), { rz: (u - 64) * .5, s: at(u, 65, [1.22, 1.12, 1.03, 1, 1, 1.05, 1.1]) }];
+  return [X, TOP + at(u, 72, [7.5, 7.1, 6.9, 6.82, 6.8]), 0, { press: at(u, 72, [.8, .6, .46, .38, .36]) }];
+}
+
+film({ poses: POSES, poster: 84, shoot: set.shoot, pose(i) {
+  const c = back(i, 104, 118, 36, 0), s = back(i, 95, 110, 62, 21), b = back(i, 90, 100, 76, 47);
+  // The jaw gives a little when something lands on it.
+  const give = at(c, 31, [.985, .99, 1.004, 1]) * (s >= 62 && i < 65 ? .996 : 1) * at(b, 72, [.993, .99, .996, 1]);
+  put(jaw, X, 0, 0, { s: give });
+  const [cx, cy, cz, co] = crownAt(c); put(unit, cx, cy * (c >= 31 ? give : 1), cz, co);
+  put(screw, ...screwAt(s)); if (s >= 44) screw.position.y *= give;
+  const [bx, by, bz, bo] = ballAt(b); put(ball, bx, by, bz, bo); if (bo.press) ball.scale.set(1, bo.press, 1);
+  screw.visible = s > 21; ball.visible = b > 47;
+  for (const m of jawParts) boil(m, i / 3);
+  for (const m of unitParts) boil(m, i / 2);
+  boil(screw, i / 2 + 3); boil(ball, i / 2 + 5);
+} });
+</script>
+</body>
+</html>

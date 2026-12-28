@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radiograph: crown on a prepared molar</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<style>html, body { background: #030405; }</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="An X-ray film of a lower jaw: a crown comes down over a prepared, root-treated molar and closes exactly at the margin, then a thin red line reads the film from top to bottom.">
+  <canvas width="1920" height="1080"></canvas>
+</div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="xray.js"></script>
+<script>
+const { seg, clamp } = Stage, X = Xray, { make, paint, fill } = X;
+const LOOP = 9;
+
+/* ---------- the prepared molar: root filling in the canals, a core build-up above it ---------- */
+const { a, body, shell } = X.prepared();
+const core = X.puff(paint(a, fill('M-50-240L52-240C54-190 60-130 66-90C72-50 78-10 92 40L80 58L62 34C52 8 32-6 8-8C-18-8-38 2-50 30L-66 58L-84 44C-80-6-72-50-66-90C-60-130-52-190-50-240Z'))).d;
+// A canal filling is a row of dots along a bent line, thinner towards the tip. It stops just short of the root end.
+const canal = (g, [x0, y0], [x1, y1], [x2, y2], r0, r1) => { for (let i = 0; i <= 300; i++) { const s = i / 300, q = 1 - s; g.beginPath(); g.arc(q * q * x0 + 2 * q * s * x1 + s * s * x2, q * q * y0 + 2 * q * s * y1 + s * s * y2, Stage.lerp(r0, r1, s) + .5 * Math.sin(s * 23 + x0), 0, 7); g.fill(); } };
+const filling = X.blur(paint(a, g => { canal(g, [-72, 16], [-124, 210], [-88, 380], 5.5, 2.2); canal(g, [-60, 18], [-96, 220], [-84, 378], 5, 2); canal(g, [74, 18], [112, 210], [85, 374], 8, 2.4); }), .8).d;
+const tooth = X.blur(make(a, (x, y, i) => .066 * body[i] * X.deep(y) + body[i] ** .3 * (.16 * core[i] + .95 * filling[i] * X.smooth(10, 50, y))), .8);
+
+/* ---------- the film ---------- */
+const NEAR = [['premolar', { x: -637, y: -4, sx: -.94, sy: 1.03, rot: 3 }], ['premolar', { x: -361 }], ['molar2', { x: 418, y: 2, rot: -2.5 }], ['molar', { x: 812, y: -34, sx: -.9, sy: .92, rot: -11 }]];
+const KIND = { premolar: X.PREMOLAR, molar: X.MOLAR, molar2: X.MOLAR2 };
+const film = X.film(document.querySelector('canvas'), {
+  jaw: X.jaw({
+    seed: 4, teeth: NEAR.map(([n, at]) => [KIND[n], at]).concat([[X.MOLAR, {}]]),
+    crest: [[-720, 30], [-645, 34], [-549, 20], [-503, 8], [-458, 18], [-361, 34], [-265, 20], [-200, 10], [-137, 22], [0, 36], [137, 24], [215, 12], [292, 26], [418, 40], [545, 24], [620, 10], [680, 20], [720, 24]],
+    gum: [[-720, -90], [-645, -84], [-503, -178], [-361, -84], [-218, -182], [0, -84], [214, -182], [418, -84], [618, -176], [720, -110]],
+  }),
+  premolar: X.tooth(X.PREMOLAR), molar: X.tooth(X.MOLAR), molar2: X.tooth(X.MOLAR2), tooth,
+  crown: X.blur(make(a, (x, y, i) => .32 * shell[i]), .7),
+}, [['jaw'], ...NEAR, ['tooth']]);
+
+const MARGIN = 481; // height of the margin on the film
+function render(t) {
+  const y = -610 * Math.pow(1 - clamp((t - .4) / 3.4), 2.8);
+  const read = clamp((t - 4.6) / 2.1), slow = read + .1 * Math.sin(2 * Math.PI * read); // the laser takes its time over the margin
+  const k = Math.pow(1 - seg(t, 8, 9, 'linear'), 1.6);
+  film.draw([['crown', { y, k }]],
+    { t, duration: LOOP, dim: seg(t, 4.2, 4.7) * (t < 8), line: -30 + 2 * (MARGIN + 30) * slow + 900 * Math.max(0, t - 6.7), done: 1 - seg(t, 8, 9), flip: 1 });
+}
+Stage.run({ duration: LOOP, render, poster: 7.6 });
+</script>
+</body>
+</html>

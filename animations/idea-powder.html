@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>It starts as powder</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<style>html, body { background: #05070b; }</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="Fine white powder drifting in the dark gathers into a pressed disc, becomes a molar crown that draws in and turns to solid ceramic, and is blown back into powder.">
+  <canvas id="view" width="1920" height="1080"></canvas>
+</div>
+<script src="../shared/three.iife.js"></script>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental3d.js"></script>
+<script>
+const { seg, lerp, clamp, rand } = Stage, T = 12, TAU = Math.PI * 2;
+
+/* The story, in seconds:
+   0    loose powder            4.0  pressed disc        7.0  oversize crown, still only grains
+   0.5  a slow current gathers  4.7  the disc gives way  8.5  drawn in by a fifth, now ceramic   10.1  blown away */
+const OVERSIZE = 1.25, WIND = new THREE.Vector3(.93, .32, -.18).normalize();
+const spin = t => .5 + .3 * t + 2.3 * (1 - Math.exp(-Math.max(0, t - .4) * .8)); // disc and crown turn as one
+const GL = `
+  #define TAU 6.2831853
+  uniform float t, heat, firm, size, focus, blow;
+  uniform vec3 wind, lamp, back;
+  float ease(float x) { x = clamp(x, 0., 1.); return x * x * x * (x * (x * 6. - 15.) + 10.); }
+  float soft(float x) { return smoothstep(0., 1., x); }
+  float spin(float t) { return .5 + .3 * t + 2.3 * (1. - exp(-max(0., t - .4) * .8)); }
+  vec3 turn(vec3 p, float a) { float c = cos(a), s = sin(a); return vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c); }
+  float ripple(vec3 p) { return sin(p.x * 2.1 + sin(p.z * 1.7)) * sin(p.y * 2.3 + sin(p.x * 1.3)) * sin(p.z * 1.9 + sin(p.y * 1.1)); }
+  // One lamp, up and to the left, near enough to fall off across the disc, and a cool edge from behind so the dark side keeps its outline.
+  vec3 chalk(vec3 p, vec3 N) {
+    vec3 L = lamp - p; float d = dot(L, L), x = 1.55 * max(0., .1 + .9 * dot(N, L / sqrt(d))) * pow(5816. / d, 1.25);
+    return vec3(1., .985, .95) * (1. - exp(-x - .08)) + vec3(.34, .4, .52) * pow(1. - max(0., dot(N, normalize(cameraPosition - p))), 3.) * max(0., dot(N, back));
+  }
+  // The shoulder of the disc shades the wall below it.
+  float ledge(float y) { return y < -2.61 ? mix(.3, 1., smoothstep(-2.6, -5.2, y)) : 1.; }
+  float h(vec3 p) { return fract(sin(dot(floor(p), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+  // 1 on the outer wall, 0 on slopes that face the middle of the crown.
+  float wall(vec3 p, vec3 N) { return smoothstep(.1, .6, dot(normalize(p.xz), N.xz)); }
+  float rim(float x) { return smoothstep(3.4, 5.2, x); }
+  // 0..1: how early the disc gives way here (rim first), and how early the wind reaches this spot on the crown.
+  float early(float r) { return 1. - r / 24.; }
+  float order(vec3 p) { return clamp(.5 - dot(turn(p, spin(10.6)), wind) / 13. + .1 * ripple(p), 0., 1.); }`;
+
+/* ---- Bodies the powder forms ---- */
+const crownGeo = Dental3D.crown().translate(0, -5, 0);
+// Blank as used in open milling systems: a disc with a shoulder round its middle for the holder.
+const puckGeo = new THREE.LatheGeometry([[0, -7], [22.4, -7], [22.8, -6.6], [22.8, -2.6], [24, -2.6], [24.2, -2.4], [24.2, 2.4], [24, 2.6], [22.8, 2.6], [22.8, 6.6], [22.4, 7], [0, 7]].map(p => new THREE.Vector2(...p)), 200);
+// Shade the fissures: a point is dark where the surface around it rises above its own tangent plane. The crown is a grid, so its neighbours are easy to reach.
+(function shade(g, per = 221) {
+  const P = g.attributes.position, N = g.attributes.normal, rows = P.count / per, out = new Float32Array(P.count * 3), p = new THREE.Vector3(), q = new THREE.Vector3(), m = new THREE.Vector3();
+  for (let j = 0; j < rows; j++) for (let i = 0; i < per; i++) {
+    const k = j * per + i; p.fromBufferAttribute(P, k); m.fromBufferAttribute(N, k); let hid = 0;
+    for (const [dj, di] of [[4, 0], [-4, 0], [0, 7], [0, -7], [9, 0], [-9, 0], [0, 16], [0, -16], [7, 12], [-7, 12], [7, -12], [-7, -12], [18, 0], [-18, 0]]) {
+      q.fromBufferAttribute(P, clamp(j + dj, 0, 130) * per + (i + di + 220) % 220).sub(p); const L = q.length(); if (L > .05) hid += Math.max(0, q.dot(m) / L - .04) / 14;
+    }
+    const a = Math.exp(-5.5 * hid); out.set([lerp(.46, 1, a), lerp(.33, 1, a), lerp(.22, 1, a)], k * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(out, 3));
+})(crownGeo);
+
+const outside = p => !(p.y < .75 && Math.hypot(p.x, p.z) < 2.97);
+{ const I = crownGeo.index.array, p = new THREE.Vector3(), keep = [];
+  for (let i = 0; i < I.length; i += 3) if (outside(p.fromBufferAttribute(crownGeo.attributes.position, I[i]))) keep.push(I[i], I[i + 1], I[i + 2]);
+  crownGeo.setIndex(keep); }
+
+/* ---- Grains: each has a loose place, a place on the disc and a place on the crown, matched by angle so the currents never cross ---- */
+const COUNTS = [116000, 8000, 30000, 8000], total = COUNTS.reduce((a, b) => a + b); // crown | outline left behind as it draws in | milled off the disc | dust that never joins
+const FAR = 122, NEAR = 40, FOV = 26, TILT = .44;
+let n = 1; const R = () => rand(n++), S = new Float32Array(7); // S: one sample, as position, normal, shade
+// Even, repeatable scatter over a surface: pick a triangle by area, then a point in it.
+function scatter(g, keep = () => true) {
+  const [P, N, C] = ['position', 'normal', 'color'].map(k => g.attributes[k]?.array), I = g.index.array, tri = [], sum = [], v = [0, 1, 2].map(() => new THREE.Vector3()); let area = 0;
+  for (let i = 0; i < I.length; i += 3) {
+    v.forEach((p, j) => p.fromArray(P, I[i + j] * 3));
+    if (keep(N[I[i] * 3 + 1])) { area += v[1].sub(v[0]).cross(v[2].sub(v[0])).length(); tri.push(i); sum.push(area); }
+  }
+  return () => {
+    const x = R() * area; let lo = 0, hi = sum.length - 1; while (lo < hi) { const m = lo + hi >> 1; sum[m] < x ? lo = m + 1 : hi = m; }
+    let u = R(), w = R(); if (u + w > 1) { u = 1 - u; w = 1 - w; }
+    const i = tri[lo], a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3, mix = (A, d) => A[a + d] * (1 - u - w) + A[b + d] * u + A[c + d] * w;
+    for (let d = 0; d < 3; d++) { S[d] = mix(P, d); S[d + 3] = mix(N, d); }
+    S[6] = C ? mix(C, 0) : 1;
+  };
+}
+// Loose powder fills the opening view evenly at every depth; more of it lies downwind, where the last crown was blown to.
+function loose(downwind) {
+  const d = 30 + 205 * Math.pow(R(), .75), h = d * Math.tan(FOV / 360 * Math.PI) * 1.28, x = (R() * 2 - 1) * 1.78 * h, y = (R() * 2 - 1) * h, z = FAR - d;
+  S[0] = R() < downwind ? Math.abs(x) : x; S[1] = y * Math.cos(TILT) + z * Math.sin(TILT); S[2] = z * Math.cos(TILT) - y * Math.sin(TILT);
+}
+// Fill part of a layer with samples in order of angle. Sorting plain numbers, angle first and index after it, is far quicker than sorting objects.
+const layer = () => new THREE.InterleavedBuffer(new Float32Array(total * 7), 7), raw = new Float32Array(total * 7);
+function place(layer, start, count, sample) {
+  const key = new Float64Array(count), out = layer.array;
+  for (let i = 0; i < count; i++) { sample(); raw.set(S, i * 7); key[i] = Math.round((Math.atan2(S[2], S[0]) + 4) * 1e5) * 2 ** 18 + i; }
+  key.sort();
+  for (let i = 0; i < count; i++) for (let d = 0, from = key[i] % 2 ** 18 * 7, to = (start + i) * 7; d < 7; d++) out[to + d] = raw[from + d];
+}
+const adrift = layer(), inDisc = layer(), inCrown = layer(), kind = new Float32Array(total), onDisc = scatter(puckGeo, up => up > -.5), onCrown = scatter(crownGeo); let start = 0;
+COUNTS.forEach((count, k) => {
+  place(adrift, start, count, () => loose(k ? 0 : .4)); place(inDisc, start, count, onDisc); place(inCrown, start, count, onCrown);
+  kind.fill(k, start, start += count);
+});
+const grains = new THREE.BufferGeometry(), part = (layer, size, from) => new THREE.InterleavedBufferAttribute(layer, size, from);
+for (const [k, v] of Object.entries({ position: part(adrift, 3, 0), disc: part(inDisc, 3, 0), face: part(inDisc, 3, 3), crown: part(inCrown, 3, 0), norm: part(inCrown, 3, 3), shade: part(inCrown, 1, 6),
+  rnd: new THREE.BufferAttribute(Float32Array.from({ length: total * 4 }, R), 4), kind: new THREE.BufferAttribute(kind, 1) })) grains.setAttribute(k, v);
+
+const U = Object.fromEntries(Object.entries({ t: 0, heat: 0, firm: 0, size: 1, focus: FAR, blow: 0, wind: WIND, lamp: new THREE.Vector3(-36, 62, 26), back: new THREE.Vector3(.82, .05, -.57).normalize() }).map(([k, value]) => [k, { value }]));
+const powder = new THREE.Points(grains, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, vertexShader: GL + `
+  attribute vec3 disc, face, crown, norm; attribute vec4 rnd; attribute float shade, kind;
+  varying vec4 tint; varying float edge;
+  void main() {
+    bool isCrown = kind < .5, isOutline = !isCrown && kind < 1.5, isDust = kind > 2.5;
+    float s = t > 4.4 ? t - 12. : t; // seconds from the seam: the last grains are still settling as the next loop starts
+
+    // Loose: falling slowly, swaying, the whole field turning a little.
+    vec3 fall = vec3(.5, -1.4, .2) * (.6 + .8 * rnd.x), p = position + .7 * sin(TAU * (rnd.yzw * 3. + t / 12. * vec3(1., 2., 1.)));
+    float life = 1., solid = 0., ao = 1.; vec3 N = vec3(0., 1., 0.);
+    if (isDust) { float q = fract(t / 12. + rnd.y); p += fall * 12. * (q - .5); life = smoothstep(0., .16, q) * smoothstep(1., .84, q); } else p = turn(p + fall * s, .035 * s);
+    // Wisps: wide bands where more grains catch the light.
+    float band = .5 + .5 * sin(position.x * .055 + 1.7 * sin(position.y * .06 + 1.) + 1.4 * sin(position.z * .04)), star = .12 + 1.2 * pow(rnd.z, mix(9., 1.9, band * band));
+
+    // Blown off the crown: each grain at its own pace, with eddies that grow.
+    float go = 10.1 + .95 * order(crown) + .08 * rnd.z, since = (t > 8. ? t : t + 12.) - go, free = isCrown && t > 8. ? smoothstep(-.3, -.1, since) : 0.;
+    if (isCrown && since > 0.) {
+      vec3 from = turn(crown, spin(go)), eddy = vec3(sin(from.y * 1.1 + since * 2.6 + rnd.x * 2.), sin(from.z * 1.2 + from.x * .7 + since * 2.1 + rnd.y * 2.), cos(from.x * 1.1 + since * 2.3 + rnd.z * 2.));
+      p = mix(from + wind * (6. * since + 11. * since * since) * (.3 + 1.6 * rnd.w * rnd.w) + eddy * (1.3 * since + 1.2 * since * since), p, ease(since / 2.7));
+      N = turn(norm, spin(go)); solid = 1. - smoothstep(.05, .5, since); ao = shade;
+    }
+
+    // Gathered into the disc, then into the crown. Height, angle and radius move separately: it flattens, turns, then closes in.
+    float x = (t - .5 - .3 * (.5 + .5 * sin(2. * atan(position.z, position.x))) - .75 * rnd.y) / 2.45, arms = 1.;
+    if (!isDust && x > 0. && (t < go || !isCrown)) {
+      float was = atan(p.z, p.x), g = ease(x), reach = length(disc.xz), at = atan(disc.z, disc.x), when = 4.7 + .85 * early(reach) + .2 * rnd.x;
+      float c = isCrown || isOutline ? soft((t - when) / 1.5) : 0., k = isCrown ? size : ${OVERSIZE};
+      float toDisc = mod(at - was + TAU * .5, TAU) - TAU * .5, toCrown = mod(atan(crown.z, crown.x) - at + TAU * .5, TAU) - TAU * .5;
+      float angle = was + (toDisc + spin(t)) * g + toCrown * c;
+      float r = mix(mix(length(p.xz), reach, g), length(crown.xz) * k, c), y = mix(mix(p.y, disc.y, ease(x * 1.5)), crown.y * k, c) + sin(c * TAU * .5) * (rnd.w - .25) * 4.;
+      vec3 q = vec3(r * cos(angle), y, r * sin(angle));
+      N = normalize(mix(vec3(length(face.xz) * cos(angle), face.y, length(face.xz) * sin(angle)), turn(norm, spin(t)), c)); ao = mix(ledge(disc.y), shade, c);
+      float leave = isCrown ? 0. : isOutline ? soft((t - 8.5 - rnd.y * .7) / 2.6) : soft((t - when) / 3.2);
+      p = mix(q + N * .05, p, leave); solid = smoothstep(.72, 1., x) * (1. - smoothstep(0., .25, leave));
+      arms = mix(1., .3 + 2.2 * pow(.5 + .5 * cos(2. * (angle + 1.5 * log(r + 1.))), 3.), smoothstep(.1, .45, x) * (1. - smoothstep(.62, .95, x)));
+      star = mix(star, .55 + .45 * rnd.z, smoothstep(.1, .7, x) * (1. - leave));
+    }
+
+    vec4 v = viewMatrix * vec4(p, 1.); float z = -v.z, facing = dot(N, normalize(cameraPosition - p));
+    gl_Position = projectionMatrix * v;
+    // Depth of field: near grains open into soft discs, far ones stay fine.
+    float blur = (1. / z - 1. / focus) * 1250.; blur = blur > 0. ? min(blur, 46.) : min(-blur * .1, 3.);
+    float dot_ = mix(1.4 + 2.4 * pow(rnd.w, 3.), (1.9 + 1.4 * rnd.w * rnd.w) * pow(122. / z, .3) * (.85 + .5 * max(0., facing)), solid), wide = dot_ + blur;
+    gl_PointSize = wide; edge = clamp(1.7 / wide, .07, .8);
+    vec3 col = mix(vec3(.9, .94, 1.), chalk(p, N) * ao, solid);
+    col = mix(col, vec3(.99, .17, .13), min(.9, heat * solid * wall(crown, norm) * rim(v.x / size) * max(0., dot(N, back)) * pow(1. - max(0., facing), 2.5) * 1.8));
+    col = max(col, vec3(.36, .39, .44) * (.45 + rnd.x) * free); // a freed grain always catches some light, or the wind would look like smoke
+    float alpha = mix(min(1., star * arms), 1., solid) * pow(dot_ / wide, 1.2) * life * mix(1., smoothstep(-.05, .2, facing), solid);
+    // Sent to the back of the depth range, the other grains show only past the edge of the ceramic: nothing drifts across its face like dirt.
+    if (!isCrown && firm > 0.) gl_Position.z = gl_Position.w * .9999;
+    // Its own grains sink into it once it is whole, and come back just before the wind takes them.
+    if (isCrown && t > 6. && t < go) alpha *= 1. - soft((t - 7.5) / .9) * smoothstep(.1, .24, go - t);
+    if (isOutline) alpha *= mix(1., smoothstep(.7, .25, facing) * wall(crown, norm), firm * solid);
+    if (z < 9. || alpha < .014) gl_Position = vec4(2., 2., 2., 1.); // too faint to see: not drawn at all
+    tint = vec4(col, alpha);
+  }`, fragmentShader: `
+  varying vec4 tint; varying float edge;
+  void main() { float a = tint.a * smoothstep(1., 1. - edge, length(gl_PointCoord - .5) * 2.); if (a < .004) discard; gl_FragColor = vec4(tint.rgb, a); }` }));
+powder.frustumCulled = false;
+
+/* ---- Studio ---- */
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view'), antialias: true });
+renderer.setSize(1920, 1080, false); renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 16 / 9, 1, 500);
+// Soft boxes in a black room; the ceramic picks them up as reflections.
+const room = new THREE.Scene();
+for (const [w, h, pos, colour, power] of [[9, 8, [-10, 8, 5], '#fff1dc', 10], [12, 5, [1, 13, -4], '#eef3ff', 2.4], [9, 9, [9, -2, 9], '#dfe6ff', .28]]) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(colour).multiplyScalar(power), side: THREE.DoubleSide })); m.position.set(...pos); m.lookAt(0, 0, 0); room.add(m);
+}
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(room, .03).texture;
+const key = new THREE.DirectionalLight('#fff3e2', .9); key.position.copy(U.lamp.value); scene.add(key);
+
+// Night behind it, with a breath of noise so the dark gradient does not band.
+const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, vertexShader: 'varying vec2 v; void main() { v = position.xy; gl_Position = vec4(position.xy, 1., 1.); }', fragmentShader: `
+  varying vec2 v; float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main() { float d = length((v - vec2(-.1, .1)) * vec2(1., .8)); vec3 c = mix(vec3(.016, .018, .024), vec3(.058, .064, .084), exp(-d * d * 1.7)); gl_FragColor = vec4(c + (h(gl_FragCoord.xy) + h(gl_FragCoord.yx + 7.) - 1.) / 255., 1.); }` }));
+sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky);
+
+// The disc once pressed: same chalk as the grains, coming and going grain by grain.
+const puck = new THREE.Mesh(puckGeo, new THREE.ShaderMaterial({ uniforms: U, vertexShader: 'varying vec3 here, N, w; void main() { here = position; N = normalize(mat3(modelMatrix) * normal); vec4 p = modelMatrix * vec4(position, 1.); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }', fragmentShader: GL + `
+  varying vec3 here, N, w;
+  void main() {
+    float r = length(here.xz), there = soft((t - 3.2 - .25 * early(r)) / .6) * (1. - soft((t - 4.62 - .85 * early(r)) / .6));
+    if (h(here * 7.) >= there * 1.001) discard;
+    gl_FragColor = vec4(chalk(w, normalize(N)) * ledge(here.y) * (.95 + .05 * h(here * 9. + 3.)), 1.);
+  }` }));
+scene.add(puck);
+
+const crown = new THREE.Mesh(crownGeo, new THREE.MeshPhysicalMaterial({ color: '#faf4ea', vertexColors: true, clearcoatRoughness: .1 }));
+crown.material.onBeforeCompile = s => {
+  Object.assign(s.uniforms, U);
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 here, way;').replace('#include <begin_vertex>', '#include <begin_vertex>\nhere = position; way = normal;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 here, way;' + GL)
+    .replace('#include <alphatest_fragment>', `if (h(here * 38.) >= firm * 1.001 * smoothstep(0., .24, order(here) - blow)) discard;
+      diffuseColor.rgb *= mix(vec3(1., .92, .78), vec3(1.), smoothstep(-4.5, 1.5, here.y)); // warmer towards the neck, as real crowns are`)
+    // Light soaks into ceramic and comes out warm past the edge of the shadow. And the one touch of red: furnace light grazing
+    // the outer wall from behind, kept out of the fissures, where it would look like blood.
+    .replace('#include <opaque_fragment>', `vec3 N = inverseTransformDirection(normal, viewMatrix); float away = 1. - saturate(dot(normal, normalize(vViewPosition))), sun = dot(N, normalize(lamp));
+      outgoingLight += vColor.rgb * (vec3(.34, .2, .11) * (smoothstep(-.75, .9, sun) - .8 * saturate(sun)) + vec3(.03, .035, .045));
+      outgoingLight = mix(outgoingLight, vec3(1.15, .02, .012), min(.9, heat * 1.6 * pow(away, 3.6) * smoothstep(0., .8, dot(N, back)) * wall(here, way) * rim(-vViewPosition.x / size)));
+      #include <opaque_fragment>`);
+};
+scene.add(crown, powder);
+
+Stage.run({ duration: T, poster: 10.5, render(t) {
+  const u = t < 3 ? t + T : t, close = seg(u, 4.5, 7) * (1 - seg(u, 10.3, 13.6)), fire = seg(t, 7, 8.5);
+  const far = lerp(FAR, NEAR, close), up = lerp(TILT, .52, close), side = .05 * Math.sin(t / T * TAU);
+  camera.position.set(Math.sin(side) * Math.cos(up), Math.sin(up), Math.cos(side) * Math.cos(up)).multiplyScalar(far); camera.lookAt(0, 0, 0);
+  Object.entries({ t, size: lerp(OVERSIZE, 1, fire), firm: seg(t, 6.9, 7.8), focus: far - 5 * close, heat: seg(t, 6.9, 7.8) * (1 - seg(t, 8.2, 10)), blow: t < 8 ? -1 : (t - 10.1) / .95 }).forEach(([k, v]) => U[k].value = v);
+  puck.rotation.y = crown.rotation.y = -spin(t); crown.scale.setScalar(U.size.value);
+  puck.visible = t > 3.2 && t < 6.2; crown.visible = t > 6.9 && t < 11.4;
+  const m = crown.material; m.roughness = lerp(.95, .22, fire); m.clearcoat = .8 * fire; m.envMapIntensity = lerp(.8, 1, fire);
+  renderer.render(scene, camera);
+} });
+</script>
+</body>
+</html>

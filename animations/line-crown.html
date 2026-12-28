@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One line: crown</title>
+<link rel="stylesheet" href="../shared/brand.css">
+</head>
+<body>
+<div id="stage" role="img" aria-label="One unbroken ink line draws a prepared molar, rises and becomes a red crown above it, and the crown slides down to close exactly at the margin."></div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="line.js"></script>
+<script>
+const { seg, lerp } = Stage, { path, pluck } = Line, K = Dental2D;
+const put = ([x, y], dy = 0) => [860 + x * 1.08, 612 + (y + dy) * 1.08];             // kit units -> stage; the margin is at x +-128, y -54
+
+// Two strands run from the margin of the tooth to the margin of the crown. They are the path of insertion:
+// the crown slides down them until there is no strand left.
+const LAND = 5.75, HOVER = 126, lift = t => -HOVER * (1 - seg(t, 4.35, LAND, x => x * x * (3 - 2 * x)));
+const covered = t => seg(t, 5, LAND);
+
+const gum = d => { const f = path(d); return (u, t) => { const [x, y] = put(f(u)); return [x, y + pluck(Math.abs(x - 860) - 110, t, LAND, 9)]; }; };
+const gumIn = gum('M-850-88C-800-87-750-89-700-92C-480-104-330-130-214-120C-168-112-140-82-128-54');
+const gumOut = gum('M128-54C140-82 168-112 214-120C300-128 434-110 620-96C740-88 860-90 1000-94');
+const roots = path(Line.trace(K.roots.replace(/C80-40.*$/, '')).map(([x, y]) => [x + 20 * (Math.max(0, y) / 400) ** 2, y > 0 ? y * .87 : y]));   // tips lean back, as they do in life
+const prep = path(Line.trace(K.prep.replace(/C126-20.*$/, '')).reverse());
+const crown = path(K.crown.replace(/C80-40.*$/, ''));
+
+Line.run({
+  duration: 9, poster: 6.6,
+  draw: { from: 0, to: 4.5, pose: 0 }, wipe: { from: 7, to: 9.3, pose: 7 },
+  parts: [
+    { at: gumIn, w: 6.4, pace: 2.2, wipe: 1.6 },
+    { at: u => put(roots(u)), w: 8 },
+    { at: u => put(prep(u)), w: (u, t) => lerp(7.4, 4, covered(t)), pace: .8 },      // what the crown hides, the line only whispers
+    { at: (u, t) => put([-128, -54], lift(t) * u), w: 5, pace: 1.6 },
+    { at: (u, t) => put(crown(u), lift(t)), w: 11, red: 1, z: 1, gap: 5, pace: .66 },
+    { at: (u, t) => put([128, -54], lift(t) * (1 - u)), w: 5, pace: 1.6 },
+    { at: gumOut, w: 6.4, pace: 2.2, wipe: 1.6 },
+  ],
+});
+</script>
+</body>
+</html>

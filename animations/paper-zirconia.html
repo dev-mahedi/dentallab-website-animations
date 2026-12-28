@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zirconia crown in cut paper</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<div id="stage" role="img" aria-label="A molar crown is cut from a large white paper disc, lifts out, turns through red and comes to rest beside it, smaller and brighter than the hole it left."></div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="paper.js"></script>
+<script>
+const { seg, lerp, clamp } = Stage, { W, H, TILE, tint, path, cut, paper, sprite, fibre, molar, put, turn, gloss, land } = Paper, D = Dental2D;
+const T = 9.6, S = 1.38, X = 960, Y = 540, OY = Y + 209 * S;   // the crown outline is centred on the disc
+const P = d => path(d, X, OY, S);
+const g = Paper.stage();
+const ring = r => { const p = new Path2D(); p.arc(X, Y, r, 0, 7); return p; };
+const CHALK = '#f3eee3', R = 560, RIM = 588;
+
+const floor = fibre(sprite(c => { c.fillStyle = tint.red; c.fillRect(0, 0, W + TILE + 2, H); }, { x: 0, y: 0, w: W + TILE + 2, h: H }), 4);
+// The blank is a stack of white sheets, wider below, where the milling machine grips it.
+const face = paper(cut(ring(R)), CHALK, { seed: 12 }), grip = paper(cut(ring(RIM)), CHALK, { seed: 13 });
+const faceCut = paper(cut(ring(R), P(D.crown)), CHALK, { seed: 12 }), gripCut = paper(cut(ring(RIM), P(D.crown)), CHALK, { seed: 13 });
+
+// The crown three ways: chalky as milled, red on the back while it is fired, dense and bright when done.
+const raw = paper(cut(P(D.crown)), CHALK, { seed: 14 }), hot = paper(cut(P(D.crown)), tint.deep, { seed: 15, rough: .7 });
+const done = molar(P, ['#e3ddd3', '#f1eeea', '#faf9f8'], { rough: .35 });
+{ // a glossy white picks up the red it lies on
+  const c = done.img.getContext('2d'), l = c.createLinearGradient(0, OY - 190 * S, 0, OY - 44 * S); l.addColorStop(0, 'rgba(252,44,34,0)'); l.addColorStop(.7, 'rgba(252,44,34,.05)'); l.addColorStop(1, 'rgba(252,44,34,.2)');
+  c.setTransform(Paper.K, 0, 0, Paper.K, -done.x * Paper.K, -done.y * Paper.K); c.globalCompositeOperation = 'source-atop'; c.fillStyle = l; c.fillRect(done.x, done.y, done.w, done.h);
+}
+const pit = sprite(c => { c.fillStyle = '#4a0006'; c.fill(P(D.crown)); });   // the ground at the bottom of the hole gets less light
+
+// The outline as a line to cut along, and the bur that cuts it, seen end-on.
+const track = document.createElementNS('http://www.w3.org/2000/svg', 'path'); track.setAttribute('d', D.crown);
+const LEN = track.getTotalLength(), along = k => { const p = track.getPointAtLength(LEN * k); return [X + p.x * S, OY + p.y * S]; };
+const outline = P(D.crown);
+const flute = i => { const p = new Path2D(); p.addPath(new Path2D('M-3.5-20C2-16 4-11 3.5-6C0-6-3-9-3.5-20Z'), new DOMMatrix().rotate(i * 90)); return p; };
+const bur = paper(cut(path('M-25 0A25 25 0 1 0 25 0A25 25 0 1 0-25 0Z'), ...[0, 1, 2, 3].map(flute)), tint.ink, { seed: 16, edge: .7 });
+
+const PAN = 2300, SIDE = 440, REST = 1505, smooth = x => x * x * (3 - 2 * x);
+const FLOOR = Math.round(PAN * .97 / TILE) * TILE;            // whole tiles, so the ground meets itself when the loop closes
+Stage.run({ duration: T, poster: 6.6, render(t) {
+  const c = 2 * Math.PI * t / T, sway = 9 * Math.sin(c), nod = 4 * Math.cos(c) - 4;
+  const CUT = 2.7, cam = SIDE * seg(t, 3.25, 4.9, smooth) + (PAN - SIDE) * seg(t, 7.6, T, smooth), at = -cam + sway;
+
+  g.setTransform(Paper.K, 0, 0, Paper.K, 0, 0);
+  g.drawImage(floor.img, -((cam / PAN * FLOOR - sway * .97 + TILE) % TILE), 0, floor.w, floor.h);
+
+  // A stack of sheets seen from above the middle of the frame: deeper ones look smaller, so the walls of the hole show.
+  const stack = (x, low, high) => { if (x < -1700 || x > 1700) return;
+    if (low === gripCut) put(g, pit, { x: x * .963, y: nod * .963, k: .963, px: X, py: Y, a: .3 });
+    for (const [s, d] of [[low, 78], [low, 63], [low, 48], [high, 32], [high, 16], [high, 0]]) { const k = 1 - d / 2100; put(g, s, { x: x * k, y: nod * k, k, px: X, py: Y, h: d === 78 ? 72 : 5 }); } };
+
+  const free = t >= CUT;
+  stack(at, free ? gripCut : grip, free ? faceCut : face);
+  stack(at + PAN, grip, face);
+
+  // The cut follows the bur round the outline, and fades into the shadow of the piece once that comes free.
+  const run = x => seg(x, .35, CUT, u => lerp(u, smooth(u), .6)), ink = 1 - seg(t, CUT, CUT + .45);
+  if (t > .35 && ink > 0) {
+    const line = (dx, dy, w, style) => { g.setTransform(Paper.K, 0, 0, Paper.K, (at + dx) * Paper.K, (nod + dy) * Paper.K); g.lineWidth = w; g.strokeStyle = style; g.stroke(outline); };
+    g.globalAlpha = ink; g.setLineDash([LEN * S * run(t), LEN * S]);
+    line(1.8, 2.2, 2.4, '#fff'); line(0, 0, 3.4, 'rgba(66,22,16,.8)');
+    g.globalAlpha = 1; g.setLineDash([]);
+  }
+
+  if (free) { // lift, turn once in the air, land on the red, a fifth smaller
+    const lift = seg(t, CUT, 3.5), go = seg(t, 3.2, 4.95, smooth), a = 2 * Math.PI * seg(t, 3.3, 4.9, smooth), rest = land(t, 4.75, .6, .7);
+    const x = lerp(at, REST - X + SIDE + at, go), y = nod - 46 * Math.sin(Math.PI * clamp(lift * .5 + go * .5)), size = lerp(1, .8, seg(t, 3.7, 4.5, smooth)), k = size * (1 + .1 * lift * (1 - rest));
+    const h = lerp(4, 95, lift) * (1 - rest) + 13 * rest, r = .1 * Math.sin(Math.PI * go), up = Math.sin(a), o = { x, y, k, r, px: X, py: Y };
+    const side = a < Math.PI ? raw : done;
+    const high = 300 * k * Math.abs(up);                       // the far edge must clear the table, so it swings well above it
+    put(g, side, { ...o, x: x + .5 * high, y: y + .85 * high, kx: k * (Math.cos(a) - .5 * up), lean: -.85 * up * k, h, a: 0, dark: 1 - .45 * Math.abs(up) });
+    if (a === 0 || go === 1) put(g, side, { ...o, dark: 0 });
+    else { const half = s => turn(g, side, hot, { hinge: X, to: X + s * 300, angle: -s * a, bend: .45 * up, x, y, r, k, eyeY: Y });
+      if (up > 0) { half(1); half(-1); } else { half(-1); half(1); } }
+    if (go === 1) gloss(g, done, seg(t, 5.5, 7.1, smooth), { ...o });
+  }
+
+  // The bur arrives before the loop closes, runs the outline and leaves.
+  const next = t > 5, tt = next ? t - T : t, away = 1 - land(tt, -.6, .8, .9) + seg(tt, CUT, CUT + .5, 'in');
+  if (away < 1) {
+    const [bx, by] = along(run(tt) % 1);
+    put(g, bur, { x: bx + at + (next ? PAN : 0) - 420 * away, y: by + nod + 470 * away, r: tt * 9, h: 9 + 50 * away });
+  }
+  g.light();
+} });
+</script>
+</html>

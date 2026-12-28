@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One line: zirconia</title>
+<link rel="stylesheet" href="../shared/brand.css">
+</head>
+<body>
+<div id="stage" role="img" aria-label="One unbroken ink line winds into a zirconia disc, unwinds from its centre as a red crown, and the crown lifts away and tightens by a fifth."></div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="line.js"></script>
+<script>
+const { seg, lerp, clamp } = Stage, { path, swing, pluck } = Line, K = Dental2D, TAU = Math.PI * 2;
+
+// The blank, seen from a little above. a counts turns from the right edge, going round the back first.
+const DX = 860, DY = 745, R0 = 500, FLAT = .26, THICK = 115, LEDGE = 54;
+const disc = (r, a, drop = 0) => [DX + r * Math.cos(a * TAU), DY + drop - r * FLAT * Math.sin(a * TAU)];
+const radius = a => R0 - 105 * (Math.max(0, a - 1.5) + .5 * seg(a, 1.5, 1.85, x => x * x * (3 - 2 * x)));   // once round the rim, then inward
+const nib = a => 4.2 - 2.4 * Math.sin(a * TAU);                                      // nearer strokes are heavier
+
+// The crown is pulled out of the middle of the coil, so the hole it leaves is its own width.
+const TAUT = 7.1, inner = t => lerp(5.57, 3, seg(t, 2.6, 5, x => x * x * (3 - 2 * x)));
+const lift = t => seg(t, 5.15, 6.05), sinter = t => seg(t, 6.05, TAUT);
+const slack = t => lift(t) * (1 - sinter(t));                                        // the thread hangs loose until the furnace pulls it tight
+const place = ([x, y], t) => { const s = 1.35 * lerp(1, .8, sinter(t)); return [DX + x * s, lerp(DY, 522, lift(t)) + (y + 54) * s]; };
+
+// A crown is a hollow shell: up the inner wall and down again, then round the outside, back to the margin where it began.
+const inside = path('M128-54L116-52L98-66L84-214C82-232 72-240 56-240L-56-240C-72-240-82-232-84-214L-98-66L-116-52L-128-54');
+const outside = path(K.crown.replace(/C80-40.*$/, ''));
+const MARGIN = [128, -54];
+
+const enter = path(`M-60 ${DY - 24}C160 ${DY - 42} 290 ${DY - 38} ${DX - R0 - 34} ${DY - 32}C${DX - R0 - 6} ${DY - 30} ${DX - R0} ${DY - 18} ${DX - R0} ${DY}V${DY + THICK}`);
+function riser(u, t) {
+  const a = inner(t), s = slack(t), from = disc(radius(a), a), to = place(MARGIN, t);
+  const k = lerp(40 + .9 * Math.hypot(to[0] - from[0], to[1] - from[1]), 130, lift(t)) + 320 * s;   // the longer the loose strand, the wider it swings
+  return swing(from, [-Math.sin(a * TAU) * k, -Math.cos(a * TAU) * k * lerp(FLAT, 1, lift(t))], to, [-40 + 320 * s, -110 - 200 * s], u);
+}
+function leave(u, t) {
+  const s = slack(t), [x, y] = swing(place(MARGIN, t), [-60, 90 + 420 * s], [1980, 508], [900, -320 * s], u);
+  return [x, y + pluck(u * 1000, t, TAUT - .15, 7) * clamp((1 - u) * 4)];
+}
+
+Line.run({
+  duration: 10, poster: 7.7,
+  draw: { from: 0, to: 5.5, pose: 0 }, wipe: { from: 7.95, to: 10.25, pose: 8 },
+  parts: [
+    { at: enter, w: 6.4, pace: 2, wipe: 1.6 },
+    { at: u => disc(R0, lerp(.5, 1, u), THICK), w: u => nib(lerp(.5, 1, u)) + 2, even: 1, pace: 1.8 },
+    { at: u => disc(R0, 1, lerp(THICK, 0, u)), w: 4.6, even: 1, pace: 1.8 },
+    { at: u => disc(R0, 1, lerp(0, LEDGE, u)), w: 4.6, even: 1, pace: 2.6 },
+    { at: u => disc(R0, lerp(1, .5, u), LEDGE), w: 3, even: 1, pace: 2.6 },          // the ledge the milling machine holds it by
+    { at: u => disc(R0, .5, lerp(LEDGE, 0, u)), w: 4.6, even: 1, pace: 2.6 },
+    { at: (u, t) => { const a = lerp(.5, inner(t), u); return disc(radius(a), a); }, w: (u, t) => nib(lerp(.5, inner(t), u)), even: 1, pace: 3 },
+    { at: riser, w: 5, z: 1, gap: 4, pace: 1.6 },
+    { at: (u, t) => place(inside(u), t), w: (u, t) => lerp(4.4, 5.4, sinter(t)), red: 1, z: 1, gap: 4 },
+    { at: (u, t) => place(outside(u), t), w: (u, t) => lerp(7.5, 11, sinter(t)), red: 1, z: 1, gap: 5, pace: .7 },   // sintered is smaller and denser
+    { at: leave, w: 5, z: 1, pace: 2 },
+  ],
+});
+</script>
+</body>
+</html>

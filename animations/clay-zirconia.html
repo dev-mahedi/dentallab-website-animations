@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clay: zirconia, from powder to crown</title>
+<link rel="stylesheet" href="../shared/brand.css">
+</head>
+<body>
+<div id="stage" role="img" aria-label="Clay stop-motion: white crumbs gather into a pile, are pressed into a chalky disc, and an oversize crown is carved out of it; it goes into a small glowing furnace and comes out a fifth smaller and smoother.">
+  <canvas></canvas>
+</div>
+<script src="../shared/three.iife.js"></script>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental3d.js"></script>
+<script src="clay.js"></script>
+<script>
+const { box, join, cut, sculpt, turn, halfCrown, clay, matter, studio, lump, boil, put, sit, at, film } = Clay, { clamp, lerp, rand, seg } = Stage, TAU = Math.PI * 2;
+const POSES = 120, OVER = 1.25;                        // milled a quarter oversize, so it ends a fifth smaller
+const set = studio({ look: [-.6, 7.4, -1], distance: 87, tilt: 23, turn: -6 });
+const red = matter('#d92e25'), steel = matter('#a3b3c2'), clinker = matter('#e6d3bb'), chalk = matter('#f4f1ea', { rough: .95, print: .5 }), hot = matter('#f4f1ea', { rough: .95, print: .5 }), fired = matter('#f6f1e6', { rough: .5, print: .35 });
+hot.emissive.set('#ff8424'); fired.emissive.set('#ff8424');
+const BENCH = -17, OVEN = 5.5, MOUTH = 8, OUT = 20;             // where it is pressed and carved, the furnace mouth, where the finished crown stands
+
+// ---- Furnace: a block with an arched chamber, a lip round its mouth and a dial ----
+const oven = new THREE.Group(); oven.position.set(OVEN, 0, -9); set.scene.add(oven);
+const arch = (x, y) => { x -= MOUTH - OVEN; return y < 5 ? Math.abs(x) - 7.8 : Math.hypot(x, y - 5) - 7.8; };
+const shell = (x, y, z) => { const a = arch(x, y), lip = Math.hypot(Math.max(Math.abs(a - 1.75) - .25, 0), z - 7.6) - .75;
+  return cut(cut(join(box(x - .7, y - 8, z, 14.1, 9.2, 7.6, 3), lip, .5), Math.max(a - .9, -6.3 - z, -y), .5), y, .4); };
+// The chamber has a pale lining, as furnaces do, so it takes the colour of the heat.
+const lining = (x, y, z) => { const a = arch(x, y); return cut(Math.max(a - 1.2, -6.6 - z, z - 6.8, .1 - y), Math.max(a, -5.4 - z, .9 - y), .35); };
+const ovenParts = [lump(clay(sculpt(shell, [-14.4, -.4, -8.4], [15.8, 18.4, 9], .27), { lump: .22, wave: 5, dents: 16, dent: .24, size: 2, seed: 9, boil: .03 }), red, oven),
+  lump(clay(sculpt(lining, [-7.2, -.4, -7.2], [12.2, 15, 7.6], .27), { lump: .14, wave: 3, dents: 10, dent: .18, seed: 19, boil: .02 }), clinker, oven)];
+const knob = (x, y, z) => join(Math.max(Math.hypot(x, z) - 2, Math.abs(y - .4) - .5), box(x, y - 1, z + .5, .42, .75, 1.55, .3), .35);
+const dial = lump(clay(sculpt(knob, [-2.4, -.4, -2.6], [2.4, 2.2, 2.4], .14), { lump: .05, wave: 1.5, dents: 2, dent: .06, size: .8 }), steel, oven); dial.position.set(-10.1, 9, 7.5);
+const tray = lump(clay(turn([[0, 0], [5.9, 0], [6.2, .35], [5.8, .7], [0, .6]], .4), { lump: .06, wave: 3, dents: 4, dent: .08 }), steel, oven); tray.position.set(MOUTH - OVEN, .8, 1.3);
+const FLOOR = 1.5;                                     // top of the tray
+const glow = new THREE.PointLight('#ff9a3d', 0, 23, 2); glow.position.set(MOUTH, 5.8, -7.2); set.scene.add(glow);   // inside the crown, so the crown itself seems to be the source
+
+// ---- Mould: a heavy cup that drops over the pile, with a plunger through its top ----
+const mould = new THREE.Group(); set.scene.add(mould);
+const mouldParts = [
+  lump(clay(turn([[8.9, 10.2], [8.9, 0], [10.6, 0], [10.9, .8], [10.6, 12.2], [9.6, 13], [3, 13], [0, 12.9]], .5, 120), { lump: .18, wave: 5, dents: 12, dent: .22, size: 1.9, seed: 17, boil: .03 }), steel, mould),
+  lump(clay(turn([[0, 0], [2.4, 0], [2.4, 5.2], [3.5, 5.7], [3.7, 7], [2.6, 7.9], [0, 8.1]], .4), { lump: .08, wave: 2.4, dents: 5, dent: .14, size: 1.2, seed: 5 }), red, mould),
+];
+
+// ---- The work: pile, pressed disc, two cuts, the oversize crown, the fired one ----
+const PEAK = 12.2, slope = r => PEAK * Math.exp(-((r / 6.3) ** 2));      // a generous heap: loose powder takes up more room than the disc it becomes
+const heap = clay(sculpt((x, y, z) => Math.max(y - slope(Math.hypot(x, z)) + .4, -y) * .7, [-11, -.4, -11], [11, 13, 11], .4), { lump: .7, wave: 1.7, dents: 0, seed: 4 });
+const crumbly = { lump: .16, wave: 1.1, dents: 6, dent: .16, size: 1.5, boil: .025 };
+const molar = (o, size) => halfCrown(o).scale(size * .94, size * 1.06, size * .94);   // a touch taller and slimmer, so it does not look flat from up here
+const milled = { lump: .1, wave: 2.4, dents: 4, dent: .1, seed: 6, boil: .025, keep: (x, y) => clamp(y / 1.6, .2, 1) };
+const WORK = [
+  heap,
+  clay(turn([[0, 0], [8.4, 0], [8.7, .4], [8.7, 9.6], [8.4, 10], [0, 10]], .3, 120), { ...crumbly, seed: 12 }),
+  clay(molar({ relief: 0, hollow: 0, raw: 1, facets: 8, wide: 6.35, tall: 7.4 }, OVER), { ...crumbly, lump: .1, dents: 3, seed: 13 }),
+  clay(molar({ relief: .4, hollow: 0, raw: .5, facets: 8, wide: 6, tall: 7.2 }, OVER), { ...crumbly, lump: .12, dents: 5, seed: 14 }),
+  clay(molar({}, OVER), { ...milled, lump: .12, wave: 1.6 }),
+  clay(molar({}, 1), { ...milled, lump: .06, wave: 3.4, dents: 3, dent: .07 }),
+];
+const piece = lump(WORK[0], chalk, set.scene);
+
+// ---- Crumbs: the first PILE of them make the heap, the rest are off-cuts ----
+const PILE = 130, CUTS = 54, crumbs = new THREE.InstancedMesh(clay(new THREE.IcosahedronGeometry(1, 3), { lump: .5, wave: .8, dents: 3, dent: .3, size: .8 })[0], chalk, PILE + CUTS);
+crumbs.castShadow = crumbs.receiveShadow = true; crumbs.frustumCulled = false; set.scene.add(crumbs);
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3();
+function crumb(n, x, y, z, size, spin = 0) { const r = k => rand(n * 13 + k); M.compose(V.set(x, y, z), Q.setFromEuler(E.set(r(1) * 6, r(2) * 6, r(3) * 6 - spin)), S.set(size * lerp(.8, 1.2, r(4)), size * lerp(.6, .95, r(5)), size * lerp(.8, 1.2, r(6)))); crumbs.setMatrixAt(n, M); }
+
+// ---- Performance, in poses ----
+const jerk = (i, n) => rand(i * 7 + n) - .5;
+const CARVE = [30, 35, 40];                            // the poses where a cut is made
+
+function pour(i) {                                     // crumbs tumble in from the left and climb onto the heap
+  const u = i > 100 ? i - POSES : i;
+  for (let n = 0; n < PILE; n++) {
+    const r = k => rand(n * 5 + k), late = n / PILE, a = r(1) * TAU, ring = Math.sqrt(1 - late * .93) * lerp(.55, 1, r(2)) * 8.6, size = lerp(.55, 1.15, r(3));
+    const k = seg(u, -9 + late * 11 + r(4) * 2, 2 + late * 11 + r(4) * 2, x => 1 - (1 - x) ** 2);
+    const tx = BENCH + ring * Math.cos(a), tz = ring * Math.sin(a), ty = slope(ring) + .1, climb = clamp((k - .72) / .28);
+    crumb(n, lerp(-50 - r(5) * 8, tx, k), size * .6 + (ty - size * .3) * climb + Math.abs(Math.sin(k * 9 + r(6) * 6)) * 1.1 * (1 - k), lerp(tz * 1.5 + (r(7) - .5) * 8, tz, k), i < 16 || i > 100 ? size * (k > 0) : 0, k * 24);
+  }
+}
+function chips(i) {                                    // off-cuts drop, bounce once, lie there, then take themselves off to the left
+  for (let n = 0; n < CUTS; n++) {
+    const r = k => rand(n * 9 + k + 700), from = CARVE[n % 3], a = lerp(-.35, Math.PI + .35, r(1)), out = lerp(7.6, 17, r(2) ** 1.4), size = lerp(.35, 1.05, r(3) ** 1.5), u = i - from + (r(4) < .4 ? 0 : -1);
+    const fall = clamp(u / 4), hop = clamp((u - 4) / 2), away = seg(i, 58 + r(5) * 12, 74 + r(5) * 14, x => x * x);
+    const y = size * .55 + (1 - fall * fall) * lerp(3, 8, r(6)) + 4 * hop * (1 - hop) * .9;
+    crumb(PILE + n, BENCH + Math.cos(a) * lerp(6.8, out, Math.sqrt(fall)) - away * 34, y + Math.abs(Math.sin(away * 16 + r(7) * 3)) * .8 * (away > 0 && away < 1), Math.sin(a) * lerp(6.4, out * lerp(.7, 1, r(8)), Math.sqrt(fall)), u >= 0 && i < 100 ? size : 0, -away * 20 + u * .4 * (u < 6));
+  }
+}
+
+film({ poses: POSES, poster: 104, shoot: set.shoot, pose(i) {
+  pour(i); chips(i); crumbs.instanceMatrix.needsUpdate = true;
+
+  // The mould drops, the plunger sinks, and it lifts away.
+  const h = at(i, 13, [34, 24, 13, 0, 0, 0, 0, 0, 0, .4, 3, 10, 20, 34]), sink = at(i, 16, [0, 0, -1.2, -2.4, -3.2, -3.2, -3, -3]);
+  put(mould, BENCH, h, 0, { s: at(i, 16, [.92, 1.03, .97, .95, .97, 1, 1.02, 1]) }); mould.visible = i > 12 && i < 27; mouldParts[1].position.y = 12.8 + sink;
+
+  // The work itself.
+  const k = i < 16 || i > 112 ? 0 : i < CARVE[0] ? 1 : i < CARVE[1] ? 2 : i < CARVE[2] ? 3 : i < 74 ? 4 : 5;
+  const heat = seg(i, 62, 72, 'inOut') * (1 - seg(i, 80, 91, 'inOut')), size = k === 5 ? lerp(OVER, 1, seg(i, 66, 82, x => Math.round(x * 6) / 6)) : lerp(1, 1 / OVER, seg(i, 66, 82, x => Math.round(x * 6) / 6));
+  piece.takes = WORK[k]; piece.material = k === 5 ? fired : k === 4 ? hot : chalk; boil(piece, i / 2);
+  if (k === 0) { const g = i > 112 ? 0 : clamp(Math.round(i / 2) * 2 / 13, 0, 1); put(piece, BENCH, -(PEAK + .4) * (1 - g), 0); piece.visible = g > .15; }
+  else {
+    piece.visible = true;
+    if (i < 45) { const since = i - CARVE[clamp(k - 2, 0, 2)]; put(piece, BENCH, 0, 0, { ry: k < 2 ? 0 : [0, 0, .5, .25, .2][k], s: k < 2 ? at(i, 23, [1.03, 1, 1]) : [.94, 1.03, 1, 1, 1][clamp(since, 0, 4)] }); sit(piece); }
+    else if (i < 53) { const u = i - 45; put(piece, BENCH + at(i, 45, [0, 0, 1.6, 5.4, 9.2, 11.6, 12, 12]), 0, at(i, 45, [0, 0, .6, 2, 3.6, 4.8, 5, 5]), { ry: .2, s: at(i, 45, [.88, .8, 1.14, 1.04, 1, 1.05, .84, .82]) }); sit(piece, at(i, 45, [0, 0, 3.4, 6.2, 5.4, 2.2, 0, 0])); }
+    else if (i < 60) { put(piece, lerp(BENCH + 12, MOUTH, at(i, 53, [.12, .34, .6, .82, .96, 1, 1])), 0, at(i, 53, [5, 5, 4, 1.4, -2, -5.4, -7.2]), { ry: .2, s: at(i, 53, [1.12, 1.05, 1.02, 1.02, 1.04, 1.02, .9]) }); sit(piece, at(i, 53, [3.4, 6, 6.2, 2.4, 1.9, FLOOR, FLOOR])); }
+    else if (i < 91) { const beat = clamp((i - 66) / 16) * 6 % 1; put(piece, MOUTH, 0, -7.2, { ry: .2, s: at(i, 60, [.95, 1.02, 1]) * (i > 65 && i < 83 && beat < .4 ? .97 : 1) * at(i, 88, [1, .92, .8]) }); piece.scale.multiplyScalar(size); sit(piece, FLOOR); }
+    else if (i < 98) { put(piece, lerp(MOUTH, OUT, at(i, 91, [.02, .1, .28, .52, .76, .94, 1])), 0, at(i, 91, [-4, 0, 4, 6.4, 7.4, 7.8, 8]), { ry: .2 + at(i, 91, [0, .1, .2, .3, .2, .1, 0]), s: at(i, 91, [1.12, 1.06, 1, 1, 1.03, 1.08, .84]) }); sit(piece, at(i, 91, [3, 4.2, 6, 6.4, 4.8, 2, 0])); }
+    else { put(piece, OUT, 0, 8, { ry: .2, s: at(i, 98, [.93, 1.03, .99, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .9, .8]) }); sit(piece); }
+  }
+  if (i > 112) {                                       // off to the right, as the next crumbs arrive
+    piece.takes = WORK[5]; piece.material = fired; piece.visible = true; boil(piece, i / 2);
+    put(piece, OUT + at(i, 113, [1.6, 5.6, 10.4, 15, 19, 24, 30]), 0, 8, { ry: .2, s: at(i, 113, [1.14, 1.05, 1, 1.05, .9, 1.08, 1]) }); sit(piece, at(i, 113, [2.6, 5, 5.2, 3, 0, 3, 5]));
+  }
+
+  // Heat: a slow swell, never a flicker. Firing takes hours, so evening falls while it happens and morning comes as it cools.
+  const warm = heat * (1 + .05 * Math.sin(i * .55)); glow.intensity = 230 * warm; set.daylight(1 - .88 * heat);
+  hot.emissiveIntensity = fired.emissiveIntensity = .6 * warm;
+  dial.rotation.set(Math.PI / 2, 0, 0); dial.rotateY(-2.4 + 4 * seg(i, 60, 67, x => Math.round(x * 5) / 5) * (1 - seg(i, 83, 89, x => Math.round(x * 5) / 5)));
+  put(oven, OVEN, 0, -9, { s: 1 - .012 * heat * Math.cos(i * .8) - (i === 59 ? .012 : 0) });
+
+  boil(ovenParts[0], i / 3); boil(tray, i / 3); boil(dial, i / 3); for (const m of mouldParts) boil(m, i / 2);
+  return [piece.position.x, 6, Math.min(piece.position.z + 4, 9)];
+} });
+</script>
+</body>
+</html>

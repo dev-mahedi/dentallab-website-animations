@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Implant crown in cut paper</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<div id="stage" role="img" aria-label="Layers of red, pink and bone-coloured paper stack up around a grey implant; a crown and abutment drop in as one, a screw tightens down through the crown, and a plug seals the hole."></div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script src="paper.js"></script>
+<script>
+const { seg } = Stage, { tint, path, cut, paper, sprite, shadows, edges, fibre, collage, put, land } = Paper, D = Dental2D;
+const T = 9.5, S = 1.05, X = 960, Y = 505;                 // kit units to stage pixels; origin = centre of the implant platform
+const P = (d, m = 1) => path(d, X, Y, S, S * m);           // m = -1 mirrors left to right
+const poly = pts => P('M' + pts.map(p => p.join(' ')).join('L') + 'Z');
+const g = Paper.stage();
+
+// ---- The room: a red sheet with a round window onto a darker one
+const FULL = 'M-1200-900L1200-900L1200 900L-1200 900Z';
+const back = paper(cut(P(FULL)), tint.deep, { seed: 5, rough: .7, edge: 0 });
+const room = paper(cut(P(FULL), P('M-392-214A392 392 0 1 0 392-214A392 392 0 1 0-392-214Z')), tint.red, { seed: 4 });
+
+// ---- The well. Every sheet has a wider opening than the one behind it.
+const boneIn = paper(cut(P('M-1000 40C-600 30-300 4-86 4L86 4C300 4 600 30 1000 40L1000 760L-1000 760Z'), P(D.implant())), tint.bone, { seed: 7 });
+const boneOut = paper(cut(P('M-1000 52C-600 42-300 10-182 8L182 8C300 10 600 42 1000 52L1000 760L-1000 760Z'), P('M-182-200L-182 60C-182 322-131 520 0 520C131 520 182 322 182 60L182-200Z')), tint.cream, { seed: 8 });
+const pair = (d, color, seed, o) => [1, -1].map(m => paper(cut(P(d, m)), color, { seed: seed + m, ...o }));
+const gumIn = pair('M290-138C236-136 200-128 172-104C146-82 126-62 106-40C94-27 83-18 82 2L82 14L206 14C262 14 290 44 290 106L290 122C290 440 234 640 60 700L60 900L1200 900L1200-60C900-84 640-130 420-137C370-139 330-140 290-138Z', tint.petal, 11);
+const gumOut = pair('M1200-26C900-44 700-72 520-76C450-78 412-46 412 18L412 160C412 480 330 720 60 800L60 900L1200 900Z', tint.blush, 14);
+const wall = pair('M1200 44C1000 30 820 14 680 14C606 14 566 48 566 116L566 200C566 520 470 760 60 860L60 900L1200 900Z', tint.red, 17);
+const front = pair('M1200 134C1100 122 960 114 850 114C776 114 736 150 736 218L736 300C736 600 600 800 60 890L1200 900Z', tint.deep, 20, { rough: .7 });
+
+// ---- Titanium. Threads are right-handed: on the near side each strip climbs from left to right.
+const SOCKET = 'M-53-20L53-20L47 62L30 62L30 172L0 188L-30 172L-30 62L-47 62Z';
+const core = y => 80 - 34 * Math.pow(Math.max(0, y - 40) / 390, 1.7);
+const thread = (l, r, w0, w1, t = 9.5, c = 13) => poly([[-w0, l - t], [w1, r - t], [w1 + c, r - 2.2], [w1 + c, r + 2.2], [w1, r + t], [-w0, l + t], [-w0 - c, l + 2.2], [-w0 - c, l - 2.2]]);
+const strips = Array.from({ length: 14 }, (_, k) => { const l = 66 + 26 * k, r = 53 + 26 * k; return paper(cut(thread(l, r, core(l), core(r))), k % 2 ? '#b3b9c5' : '#adb3c0', { seed: 40 + k }); });
+const body = paper(cut(P(D.implant())), '#7f8898', { seed: 23 }), collar = paper(cut(P('M-86 0L86 0L86 34L80 40L-80 40L-86 34Z')), tint.steel, { seed: 24 });
+const implant = collage(cut(P(D.implant()), P(SOCKET)), c => { put(c, body); strips.forEach(s => put(c, s, { h: 5 })); put(c, collar, { h: 5 }); });
+const socket = paper(cut(P('M-54 1L54 1L49 66L34 66L34 175L0 193L-34 175L-34 66L-49 66Z')), tint.ink, { seed: 26, edge: 0 });
+
+// ---- Crown and abutment, cut open so the screw channel shows
+const crownBack = paper(cut(P('M-128-54C-150-92-213-150-215-226C-217-290-196-338-160-350C-140-384-104-398-78-390C-50-382-30-356 0-355C30-356 50-384 80-392C106-400 142-386 162-350C198-338 215-288 214-226C212-150 150-92 128-54L100-62L-100-62Z')), tint.cream, { seed: 25 });
+const HALF = 'M43-319C60-319 74-322 90-334C112-350 140-360 166-350C200-336 216-288 214-226C212-150 150-92 128-54L101-67L87-210C85-229 76-236 58-236L43-236Z';
+const shell = P(HALF); shell.addPath(P(HALF, -1));
+const crownFront = paper(cut(shell), tint.white, { seed: 27 });
+const channel = paper(cut(P('M-45-319L45-319L45-233L47-228L47-104L30-88L30 58L-30 58L-30-88L-47-104L-47-228L-45-233Z')), tint.ink, { seed: 29, edge: 0 });
+const abutment = paper(cut(P(D.abutment + 'M-52-1L-46 60L46 60L52-1Z'), P('M-43-400L43-400L43-108L25-92L25 100L-25 100L-25-92L-43-108Z')), tint.grey, { seed: 31 });
+const plug = paper(cut(P('M-46-321C-20-327 20-327 46-321L46-157L-46-157Z')), '#fff6e6', { seed: 33 });
+
+// ---- The screw is a flip-book of one full turn, seen from the side. Turning clockwise from above, its near side travels right to left.
+const PITCH = 20, FRAMES = 36;
+function drawScrew(c, turn) {
+  const fill = (p, color) => { c.fillStyle = color; c.fill(p); };
+  fill(P('M-19-112L19-112L19 158L9 168L-9 168L-19 158Z'), '#8b93a2');
+  c.save(); c.clip(P('M-40 54L40 54L40 160L-40 160Z'));
+  for (let k = -1; k < 7; k++) { const r = 60 + PITCH * (k - turn); fill(thread(r + PITCH / 2, r, 19, 19, 6.5, 9), tint.steel); }
+  c.restore();
+  fill(P('M-39-150L39-150L39-110L20-94L-20-94L-39-110Z'), tint.steel);
+  for (let k = 0; k < 8; k++) { // eight facets, one of them marked so the eye can follow the turn
+    const a0 = (turn + k / 8) % 1 * 2 * Math.PI, a1 = a0 + Math.PI / 4, x0 = 39 * Math.cos(Math.min(a0, Math.PI)), x1 = 39 * Math.cos(Math.min(a1, Math.PI)), wrap = a1 > 2 * Math.PI ? 39 * Math.cos(a1) : null;
+    const lit = Math.max(0, -.55 * Math.cos((a0 + a1) / 2) + .8 * Math.sin((a0 + a1) / 2)), tone = k === 6 ? tint.red : `rgb(${[150, 157, 171].map(v => Math.round(v + 80 * lit)).join()})`;
+    const strip = (a, b) => fill(P(`M${a}-150L${b}-150L${b}-110L${b * .51}-94L${a * .51}-94L${a}-110Z`), tone);
+    if (a0 < Math.PI) strip(x0, x1); else if (wrap !== null) strip(39, wrap);
+  }
+}
+const BOX = { x: X - 60, y: Y - 170, w: 120, h: 360 };
+const screw = Array.from({ length: FRAMES }, (_, i) => edges(fibre(sprite(c => drawScrew(c, i / FRAMES), BOX), 3, .8), .7));
+shadows(screw[0]); screw.forEach(s => s.soft = screw[0].soft);
+
+Stage.run({ duration: T, poster: 7, render(t) {
+  const c = 2 * Math.PI * t / T, drift = Math.sin(c), bob = Math.cos(c);
+  const lay = (s, z, o = {}) => put(g, s, { ...o, x: (o.x || 0) + 15 * z * drift, y: (o.y || 0) + 5 * z * bob }); // z = depth: nearer sheets drift further
+  const knock = at => t < at ? 0 : Math.exp(-8 * (t - at)) * Math.sin(20 * (t - at));   // the small shudder when something seats
+  const SEAT = 3.3, TIGHT = 5.4, SEAL = 6.15;
+
+  // Bone and implant rise together, and at the end sink together with the finished tooth.
+  const sink = 1050 * seg(t, 8.4, 9.4, 'in'), hit = 3 * knock(SEAT) + 2 * knock(SEAL);
+  const rise = 660 * (1 - land(t, .1, .95)) + sink + hit, rise2 = 660 * (1 - land(t, .32, .95)) + sink + hit * .6;
+  // The other sheets close in from both sides, back to front, and part again front to back.
+  const sides = (s, z, a, b, reach, h, push = 0) => { const k = 1 - land(t, a, .95), o = seg(t, b, b + .95, 'in'), far = Math.max(k, o);
+    s.forEach((q, i) => { const m = i ? -1 : 1; lay(q, z, { x: m * (reach * (k + o) + push), r: m * -.05 * (k + o), px: X, py: 1300, h: h + 46 * Math.max(0, far) }); }); };
+
+  // Crown and abutment arrive as one piece, hover, then press home.
+  const fall = 1 - land(t, 2.2, .85), press = seg(t, 3.02, SEAT, 'in'), cy = -34 * (1 - press) - 640 * fall + sink + hit, crown = { y: cy, r: .05 * fall, px: X, py: Y - 200 };
+  // The screw drops to its first thread, then goes down one pitch per turn.
+  const turn = seg(t, 4.1, TIGHT, x => .5 - Math.cos(Math.PI * x) / 2), TURNS = 3, sy = -PITCH * TURNS * S * (1 - turn) - 760 * (1 - land(t, 3.5, .7, .95)) + sink;
+  const shut = seg(t, 5.95, SEAL, 'in'), py = -24 * (1 - shut) - 460 * (1 - land(t, 5.45, .6, .9)) + sink + hit;
+
+  lay(back, -.7); lay(room, -.5, { h: 34 });
+  lay(socket, 0, { y: rise, h: 4 });
+  lay(crownBack, 0, { ...crown, h: 66 }); lay(channel, 0, { ...crown, h: 4, dark: 0 });
+  if (t > 3.4) lay(screw[Math.floor(turn * TURNS * FRAMES + .001) % FRAMES], 0, { y: sy, h: 6 });
+  if (t > 5.4) lay(plug, 0, { y: py, h: 5 + 26 * (1 - shut) });
+  lay(abutment, 0, { ...crown, h: 9 });
+  lay(implant, 0, { y: rise, h: 12 });
+  lay(crownFront, 0, { ...crown, h: 12 });
+  lay(boneIn, .02, { y: rise, h: 11 });
+  lay(boneOut, .25, { y: rise2, h: 18 });
+  sides(gumIn, .05, .6, 8.2, 960, 18, 4 * knock(SEAT));
+  sides(gumOut, .5, .85, 8.05, 860, 24);
+  sides(wall, .75, 1.1, 7.92, 760, 28);
+  sides(front, 1, 1.35, 7.8, 640, 34);
+  g.light();
+} });
+</script>
+</html>

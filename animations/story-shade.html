@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nothing left to match</title>
+<link rel="stylesheet" href="../shared/brand.css">
+<style>
+  #stage p { position: absolute; left: 120px; font-size: 62px; line-height: 74px; font-weight: 500; letter-spacing: -.022em; white-space: nowrap; }
+  #stage p.a { bottom: 616px; }
+  #stage p.b { top: 488px; }
+  #stage p:last-of-type { left: auto; right: 1428.7px; } /* "One decision" ends where its red full stop is drawn */
+  #logo { position: absolute; left: 510px; top: 393.2px; width: 900px; } /* its own dot sits on the line of that full stop */
+</style>
+<div id="stage" role="img" aria-label="A field of natural tooth shades empties until one swatch is left with nothing to match; it settles on a shade of its own, and that shade spreads tooth by tooth through all twenty-eight teeth of an upper and a lower arch.">
+  <svg viewBox="0 0 1920 1080" aria-hidden="true">
+    <defs>
+      <linearGradient id="front" x1="0" y1="1" x2="0" y2="0"> <!-- warm at the neck, cool and translucent at the biting edge -->
+        <stop offset="0" stop-color="#cfae7d" stop-opacity=".45"/><stop offset=".5" stop-color="#cfae7d" stop-opacity="0"/>
+        <stop offset=".62" stop-color="#8f9dad" stop-opacity="0"/><stop offset="1" stop-color="#8f9dad" stop-opacity=".42"/>
+      </linearGradient>
+      <radialGradient id="back" r=".72"> <!-- seen from above, the neck of a back tooth is all the way round -->
+        <stop offset=".45" stop-color="#cfae7d" stop-opacity="0"/><stop offset="1" stop-color="#cfae7d" stop-opacity=".5"/>
+      </radialGradient>
+    </defs>
+    <rect id="ground" width="1920" height="1080"/>
+    <g id="echo"><rect/><rect/><rect/></g>
+    <g id="units"></g>
+    <circle id="sample"/><circle id="mark" fill="none"/>
+  </svg>
+  <img id="logo" src="../shared/logo.svg" alt="">
+</div>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental2d.js"></script>
+<script>
+const { seg, win, lerp, clamp, rand } = Stage, $ = id => document.getElementById(id);
+const set = (el, attrs) => { for (const k in attrs) el.setAttribute(k, attrs[k]); };
+
+/* ---- Shot list, in seconds. Everything below is timed from these. ---- */
+const AT = {
+  read: 2.8,     // a ring reads the neighbour's tone
+  search: 4,     // the new crown looks for it
+  match: 5.7,    // and disappears into the neighbour
+  empty: 6.9,    // the other swatches empty out, one by one
+  alone: 9.85,   // the one it matched goes last
+  dim: 12.15,    // the lights go down
+  still: 15.05,  // nothing moves
+  choose: 16.1,  // the decision
+  teeth: 19.3,   // swatches turn into teeth
+  agree: 21.2,   // the shade travels round the mouth
+  stop: 23.4,    // the red dot becomes a full stop
+  merge: 25.7,   // the ground rises to the same shade, so everything disappears into it
+  name: 26.1,    // the dot takes its place in the logo
+  end: 29.6,
+};
+
+/* ---- Colour. Tones are CIELAB, so a swatch moving between two shades only ever passes through believable teeth. ---- */
+const rgb = ([L, a, b]) => {
+  const y = (L + 16) / 116, f = v => v > 6 / 29 ? v ** 3 : (v - 4 / 29) * 108 / 841, X = .9505 * f(y + a / 500), Y = f(y), Z = 1.089 * f(y - b / 200);
+  return `rgb(${[3.2406 * X - 1.5372 * Y - .4986 * Z, -.9689 * X + 1.8758 * Y + .0415 * Z, .0557 * X - .204 * Y + 1.057 * Z]
+    .map(v => Math.round(255 * clamp(v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055)))})`;
+};
+const mix = (p, q, k) => p.map((v, i) => lerp(v, q[i], k));
+// Natural shades, set by eye for a screen and not measured: A reddish-brown, B reddish-yellow, C greyish, D reddish-grey.
+const TAB = { A1: [88.6, -.1, 13.3], A2: [84.7, 1.6, 17.1], A3: [83.6, 3.2, 20], 'A3.5': [80.3, 3.4, 22.2], A4: [76, 3.6, 21.4],
+  B1: [88, -.6, 12], B2: [85.4, -.3, 17], B3: [82.5, 2.1, 22.8], B4: [79.6, 2.2, 23], C1: [82.7, .1, 12], C2: [79, 1.2, 16],
+  C3: [76.4, 1.5, 16], C4: [71.6, 3.4, 18], D2: [83.8, 1.4, 12.6], D3: [80.6, 2.6, 15.6], D4: [80, .5, 18.1] };
+const SHADE = [94.5, 0, 3.6]; // the decision: one very light shade, and the page the film opens and closes on
+const DARK = [16, 1.6, 3.6], DIM = [30, 2.4, 8], LINE = [54, 3, 9], INK = [10, 0, 0], RED = '#fc2c22';
+const ECHO = [[68, 6, 23], [46, 7, 19], [29, 4, 11]]; // flat steps from the chosen shade back down to the dark
+
+// Value at t from keys [t, value, ease]; values are numbers or arrays.
+function track(t, keys) {
+  const i = keys.findIndex(k => t < k[0]);
+  if (i < 1) return keys[i ? keys.length - 1 : 0][1];
+  const [a, p] = keys[i - 1], [b, q, ease] = keys[i], k = seg(t, a, b, ease);
+  return Array.isArray(p) ? mix(p, q, k) : lerp(p, q, k);
+}
+
+/* ---- The 28 teeth, in order round the mouth from the upper front tooth that decides ---- */
+const upper = side => Dental2D.arch().filter(a => a.side === side);
+// Lower front teeth are narrower than upper ones, so the mirrored arch closes up along the same curve.
+const SLIM = [.64, .85, .92, 1, 1, 1.04, 1.04];
+const centres = widths => { let edge = 0; return widths.map(w => (edge += w + 2) - 2 - w / 2); }; // distance of each tooth's centre from the midline
+function lower(side) {
+  const teeth = upper(side), at = centres(teeth.map(a => a.w));
+  const curve = [[0, [0, 0, 0]], ...teeth.map((a, k) => [at[k], [a.x, a.y, a.rot], 'linear'])];
+  return centres(teeth.map((a, k) => a.w * SLIM[k])).map((s, k) => {
+    const [x, y, rot] = track(s, curve);
+    return { ...teeth[k], x, y, rot, slim: SLIM[k], low: true };
+  });
+}
+const mouth = [upper(-1)[0], ...upper(1), ...lower(1).reverse(), ...lower(-1), ...upper(-1).slice(1).reverse()];
+
+/* ---- The 28 swatches: seven by four, filling the right of the stage ---- */
+const FIELD = 'A1 C1 A1 D2 B4 A2 B1  A2 C2 A3 A3 C2 C1 D4  A3.5 D2 A4 B2 B4 B2 A3.5  C4 D4 B3 D3 B1 D3 C3'.split(/\s+/);
+// Which tooth each swatch becomes, picked for the least total travel.
+const TOOTH = [25, 26, 27, 1, 2, 3, 4, 22, 23, 24, 0, 5, 6, 7, 21, 20, 19, 15, 10, 9, 8, 18, 17, 16, 14, 13, 12, 11];
+const NEIGHBOUR = 9, HERO = 10, W = 154, H = 270, CX = 1381, K = .82; // K: scale of the arches
+
+// Every outline is kept as distances from its centre at the same angles, so a rectangle can turn into a tooth without a cut.
+const c0 = Math.atan2(H, W), CORNERS = [c0, Math.PI - c0, Math.PI + c0, 2 * Math.PI - c0];
+const ANGLES = [...Array(72).keys()].map(i => i * Math.PI / 36).concat(CORNERS).sort((a, b) => a - b);
+const CARD = ANGLES.map(q => Math.min(W / 2 / Math.abs(Math.cos(q)), H / 2 / Math.abs(Math.sin(q))));
+const probe = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+function distances({ d, slim = 1 }) {
+  set(probe, { d });
+  const n = 240, len = probe.getTotalLength();
+  const pts = Array.from({ length: n }, (_, i) => { const p = probe.getPointAtLength(len * i / n); return [p.x * slim, p.y]; });
+  return ANGLES.map(q => {
+    const c = Math.cos(q), s = Math.sin(q); let far = 0;
+    pts.forEach((p, i) => { // where the ray at angle q crosses each edge of the outline
+      const r = pts[(i + 1) % n], a = p[0] * s - p[1] * c, b = r[0] * s - r[1] * c;
+      if (a * b <= 0 && a !== b) { const [x, y] = mix(p, r, a / (a - b)); far = Math.max(far, x * c + y * s); }
+    });
+    return far * K;
+  });
+}
+const outline = (dist, zoom, m) => 'M' + ANGLES.map((q, j) => { // m: 0 swatch, 1 tooth
+  const r = lerp(CARD[j] * zoom, dist[j], m);
+  return (r * Math.cos(q)).toFixed(2) + ' ' + (r * Math.sin(q)).toFixed(2);
+}).join('L') + 'Z';
+
+$('units').innerHTML = '<g><path stroke-width="2"/><path/><path fill="none" stroke="#8a775a" stroke-width="2.4" stroke-linecap="round"/></g>'.repeat(28);
+const shorter = mouth[7].y - mouth[8].y; // the lower arch is shorter; without this the back teeth would drift apart
+const units = FIELD.map((name, i) => {
+  const tooth = mouth[TOOTH[i]], g = $('units').children[i], [, shading, groove] = g.children;
+  const front = /incisor|canine/.test(tooth.type), transform = `scale(${K * (tooth.slim || 1)} ${K})`;
+  set(shading, { d: tooth.d, transform, fill: front ? 'url(#front)' : 'url(#back)' });
+  set(groove, { d: tooth.groove, transform });
+  const steps = Math.min(TOOTH[i], 28 - TOOTH[i]); // how many teeth between this one and the hero
+  return { i, g, tooth, steps, tone: TAB[name], dist: distances(tooth),
+    col: i % 7 - 3, row: (i / 7 | 0) - 1, // place in the field, counted from the hero
+    x: CX + tooth.x * K, y: tooth.low ? 952 - (tooth.y + shorter) * K : 128 + tooth.y * K, // place in the mouth
+    agrees: AT.agree + 1.9 * Math.pow(steps / 14, .8) }; // when the shade reaches it
+});
+const hero = units[HERO]; $('units').appendChild(hero.g); // painted last, so no outline ever crosses it
+// The swatches empty out from the edges inward.
+const farFirst = u => Math.hypot(u.col, u.row * 1.3 - .6) + rand(u.i) * 2.6;
+units.filter(u => u.i !== HERO && u.i !== NEIGHBOUR).sort((p, q) => farFirst(q) - farFirst(p))
+  .forEach((u, k) => u.leaves = AT.empty + 2.3 * Math.pow(k / 25, .75));
+units[NEIGHBOUR].leaves = AT.alone;
+
+/* ---- Words: [in, out, first or second sentence, text] ---- */
+const LINES = [
+  [.3, AT.empty - .2, 'a', 'On a single crown,<br>shade is a matching<br>problem.'],
+  [AT.read + .1, AT.empty - .2, 'b', 'You read the neighbor<br>and build to it.'],
+  [AT.empty - .1, AT.dim + .7, 'a', 'Here, the neighbors<br>are being replaced too.'],
+  [AT.alone + .1, AT.dim + .7, 'b', 'There’s nothing left<br>to match.'],
+  [AT.dim + 1.2, AT.teeth + .3, 'a', 'So shade stops being<br>a measurement.'],
+  [AT.choose + .5, AT.teeth + .3, 'b', 'It becomes a decision.'],
+  [AT.agree - .7, AT.end, 'a', 'Twenty-eight units.'],
+  [AT.stop - .1, AT.end, 'b', 'One decision'],
+].map(([from, to, cls, html], n) => {
+  const p = document.createElement('p'); p.className = cls; p.innerHTML = html; p.style.color = rgb(n < 4 ? INK : SHADE);
+  $('logo').before(p); return { from, to, cls, p };
+});
+
+/* ---- Motion ---- */
+const GROUND = [[AT.dim, SHADE], [AT.dim + 1.7, DARK], [AT.merge, DARK], [AT.merge + 1, SHADE]];
+const CAMERA = [ // the hero's height on the stage, and the zoom
+  [AT.alone + .5, [405, 1]], [AT.still, [640, 1.4]], [AT.teeth, [640, 1.4]], [AT.agree - .4, [430, .42]]];
+const HERO_TONE = [
+  [AT.search, SHADE], [AT.search + .4, TAB.C4], [AT.search + .52, TAB.C4], [AT.search + .88, TAB.B4], [AT.search + 1, TAB.B4],
+  [AT.search + 1.3, TAB.D2], [AT.match, TAB.A3], // too dark, too yellow, too grey, and then it is gone
+  [AT.alone + .6, TAB.A3], [AT.alone + 1.2, TAB.B2], [AT.alone + 1.9, TAB.C2], [AT.alone + 2.6, TAB.D3], [AT.still, DIM], // unsure, then fading with the light
+  [AT.choose + .12, DIM], [AT.choose + .45, SHADE, 'out']];
+
+function render(t) {
+  const ground = track(t, GROUND), [y, zoom] = track(t, CAMERA), cam = { y, zoom, w: W * zoom, h: H * zoom };
+  $('ground').setAttribute('fill', rgb(ground)); document.body.style.background = rgb(ground);
+  units.forEach(u => drawUnit(t, u, cam));
+  drawEcho(t, cam, ground); drawMark(t, cam); drawWords(t);
+}
+
+const toTooth = (t, u) => seg(t, AT.teeth + .3 + u.steps * .015, AT.teeth + 1.7 + u.steps * .015); // 0 swatch, 1 tooth
+const place = (t, u, cam) => { const m = toTooth(t, u); return [lerp(CX + u.col * cam.w, u.x, m), lerp(cam.y + u.row * cam.h, u.y, m)]; };
+
+function drawUnit(t, u, cam) {
+  const { g, i } = u, [body, shading, groove] = g.children, isHero = u === hero, returned = t > AT.teeth, solid = isHero || !returned;
+  const full = isHero ? 1 : 1 - seg(t, u.leaves, u.leaves + .42, 'in');
+  g.style.display = returned || full > 0 ? '' : 'none';
+  if (!returned && !full) return;
+
+  const m = toTooth(t, u), [x, y] = place(t, u, cam), since = t - u.agrees, flip = m && u.tooth.low ? -1 : 1;
+  const nudge = 9 * Math.sin(Math.PI * seg(since, 0, .5, 'linear')); // outward, so the wave is felt as well as seen
+  const turn = (u.tooth.rot * m * flip).toFixed(2);
+  g.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${turn}) scale(1 ${flip}) translate(0 ${-nudge.toFixed(2)})`);
+  if (m) body.setAttribute('d', outline(u.dist, cam.zoom, m));
+  else { // swatches tuck under each other by a hair, so no ground shows between two that match
+    const w = cam.w / 2, h = cam.h / 2, tuck = isHero ? 0 : .7, left = i === HERO + 1 ? tuck : 0, up = i === HERO + 7 ? tuck : 0;
+    body.setAttribute('d', `M${-w - left} ${h - 2 * h * full - up}H${w + tuck}V${h + tuck}H${-w - left}Z`);
+  }
+  // Swatches develop out of the blank page. As teeth, each returns in its old tone and then agrees with the one before it.
+  const open = .1 + (u.col + 3) * .08 + rand(i) * .3;
+  const tone = isHero ? track(t, HERO_TONE) : returned ? mix(u.tone, SHADE, seg(since, .05, .6)) : mix(SHADE, u.tone, seg(t, open, open + .75));
+  const line = seg(t, AT.teeth + .2, AT.teeth + .9) * (1 - seg(since, 0, .3)); // only an outline until the shade arrives
+  set(body, { fill: rgb(tone), 'fill-opacity': solid ? 1 : seg(since, 0, .15, 'linear'), stroke: rgb(LINE), 'stroke-opacity': solid ? 0 : line });
+  const real = seg(since, .2, 1) * (1 - seg(t, AT.merge, AT.merge + .6));
+  shading.setAttribute('opacity', real); groove.setAttribute('opacity', real * .5);
+}
+
+// After a beat alone, the choice rings outward in flat steps: margins of one part below, two beside, three above.
+function drawEcho(t, { y, w, h }, ground) {
+  const gone = seg(t, AT.teeth, AT.teeth + .6);
+  [...$('echo').children].forEach((el, k) => {
+    const n = 3 - k, grow = 40 * n * seg(t, AT.choose + .72 + n * .09, AT.choose + 1.4 + n * .22, 'out');
+    set(el, { x: CX - w / 2 - 2 * grow, y: y - h / 2 - 3 * grow, width: w + 4 * grow, height: h + 4 * grow,
+      fill: rgb(mix(ECHO[n - 1], ground, gone)), opacity: grow && gone < 1 ? 1 : 0 });
+  });
+}
+
+// One small mark all the way through: a ring that reads a tone, then a red dot, then a full stop, then the dot in the name.
+const STOP = [504.8, 539.5], NAME = 1212.8; // centre of the full stop, and how far along the same line the logo has its dot
+function drawMark(t, cam) {
+  const { y, w, h } = cam, tap = k => .24 * Math.sin(Math.PI * seg(t, k, k + .36, 'linear'));
+  const size = 30 * (1 - tap(AT.read + .4) - tap(AT.match + .05) - tap(AT.alone + 1.2) - tap(AT.alone + 2.25)); // it tightens to take a reading
+  const close = seg(t, AT.choose, AT.choose + .2);
+  const outer = lerp(size, 11 - 3.5 * seg(t, AT.teeth, AT.agree - .4), close), inner = lerp(size - 3.2, 0, close);
+  let cx, cy, opacity;
+  if (t < AT.empty) { // from the neighbour to the new crown
+    cx = track(t, [[AT.read + .7, CX - W], [AT.search, CX]]); cy = y; opacity = win(t, AT.read, AT.match + .7, .3);
+  } else if (t < AT.teeth) { // to where a neighbour should be, on one side and then the other, before it gives up beside the swatch
+    [cx, cy] = track(t, [[AT.alone + 1.6, [CX - w, y]], [AT.alone + 2.15, [CX + w, y]], [AT.alone + 2.75, [CX + w, y]],
+      [AT.alone + 3.95, [CX + w / 2 + 40, y + h / 2 - 11]]]);
+    opacity = seg(t, AT.alone + .85, AT.alone + 1.15) * (1 - .6 * seg(t, AT.alone + 3.95, AT.still) * (1 - close));
+  } else { // under the front teeth, down to the bite line, out between the arches and into the sentence
+    const [hx, hy] = place(t, hero, cam), [dx, dy] = mix([w / 2 + 40, h / 2 - 11], [CX - hero.x, 66], toTooth(t, hero));
+    cx = track(t, [[AT.stop + .4, hx + dx], [AT.stop + 1.35, STOP[0]], [AT.name, STOP[0]], [AT.name + .65, NAME]]);
+    cy = track(t, [[AT.stop, hy + dy], [AT.stop + .6, STOP[1]]]); opacity = 1 - seg(t, AT.name + .9, AT.name + 1.2);
+  }
+  const ink = rgb(mix(INK, SHADE, seg(t, AT.dim + .5, AT.dim + 1.1)));
+  set($('mark'), { cx, cy, opacity, r: (outer + inner) / 2, 'stroke-width': outer - inner, stroke: close > .4 ? RED : ink });
+  set($('sample'), { cx, cy, r: size - 3, fill: rgb(TAB.A3), opacity: t > AT.read + .5 && t < AT.match ? 1 : 0 });
+}
+
+// No sliding: words develop out of the page the way the swatches do.
+function drawWords(t) {
+  LINES.forEach(({ from, to, cls, p }, n) => {
+    const read = cls === 'a' ? .4 * seg(t, LINES[n + 1].from, LINES[n + 1].from + .6) : 0; // the first sentence steps back for the second
+    p.style.opacity = seg(t, from, from + .7) * (1 - seg(t, to - .4, to)) * (1 - read);
+  });
+  $('logo').style.opacity = seg(t, AT.name + .55, AT.name + 1) * (1 - seg(t, AT.end - .35, AT.end));
+}
+Stage.run({ duration: AT.end, render, poster: 25.4 });
+</script>
+</html>

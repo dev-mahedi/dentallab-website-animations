@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clay: a crown, pressed and seated</title>
+<link rel="stylesheet" href="../shared/brand.css">
+</head>
+<body>
+<div id="stage" role="img" aria-label="Clay stop-motion: a ball of cream clay rolls in, is pressed step by step into a hollow molar crown, hops up and slides down over a prepared tooth, closing exactly at its margin.">
+  <canvas></canvas>
+</div>
+<script src="../shared/three.iife.js"></script>
+<script src="../shared/stage.js"></script>
+<script src="../shared/dental3d.js"></script>
+<script src="clay.js"></script>
+<script>
+const { box, cut, sculpt, halfCrown, EDGE, clay, matter, studio, lump, boil, put, sit, at, film } = Clay, { clamp, lerp, rand, seg } = Stage;
+const POSES = 108;
+const set = studio({ look: [-1.5, 8.6, 0], distance: 73, tilt: 29, turn: -7 });
+const red = matter('#d92e25'), pink = matter('#e9a79d'), cream = matter('#f0e3cd'), dentine = matter('#d9c19c');
+
+// ---- Prepared teeth in lumps of gum, on red bases: the one being treated and two in the queue, so the row looks the same once it has moved up. ----
+const LIFT = 7.6;                                      // height of the kit's origin above the table
+// The gum hugs the tooth: its collar follows the crown's own side, dips at the front and rises to a point on either side.
+const side = y => 5.2 * (y < 1.4 ? .645 : y < 2.1 ? lerp(.645, .78, (y - 1.4) / .7) : y < 3.5 ? lerp(.78, .93, (y - 2.1) / 1.4) : lerp(.93, 1, (y - 3.5) / 1.5));
+const gum = (x, y, z) => { const top = 1.95 + 1.8 * Math.exp(-(((Math.abs(x) - 6.7) / 2) ** 2)) * Math.exp(-((z / 3.8) ** 2)) - .03 * Math.max(0, Math.abs(z) - 3.6) ** 2;
+  return cut(box(x, y - (top - 6.2) / 2, z, 10, (top + 6.2) / 2, 7.4, 1.7), Math.max(Math.hypot(x, z) - side(y) - .1, .2 - y), .35); };
+const nearTooth = (x, y, z) => clamp((Math.hypot(x, z) - 4) / 2, .15, 1);
+const gumTakes = clay(sculpt(gum, [-10.8, -6.8, -8.2], [10.8, 4.4, 8.2]), { lump: .22, wave: 4.5, dents: 12, dent: .24, size: 2, seed: 6, boil: .03, keep: nearTooth });
+const prepTakes = clay(Dental3D.prep({ seg: 96, base: -1.5 }), { lump: .07, wave: 2.4, dents: 4, dent: .1, size: 1.2, seed: 3, boil: .03, keep: (x, y) => clamp((y - 1.4) / 1, .15, 1) });
+const baseTakes = clay(sculpt((x, y, z) => box(x, y - .75, z, 12.6, .75, 9.8, .7), [-13.4, -.5, -10.6], [13.4, 2, 10.6], .3), { lump: .2, wave: 5, dents: 14, dent: .2, size: 1.8, seed: 14, boil: 0 });
+const teeth = [0, 1, 2].map(() => { const g = new THREE.Group(), body = new THREE.Group(); set.scene.add(g); g.add(body); lump(baseTakes, red, g);
+  const parts = [lump(gumTakes, pink, body), lump(prepTakes, dentine, body)]; parts.forEach(m => m.position.y = LIFT); return { g, body, parts }; });
+
+// ---- One lump of clay, sculpted in steps ----
+const rough = (seed, o) => ({ lump: .2, wave: 2.6, dents: 9, dent: .3, size: 1.7, seed, ...o }), fine = { lump: .09, wave: 3.2, dents: 6, dent: .13, size: 1.6, seed: 6, keep: (x, y, z) => clamp(y / 1.4, .12, 1) * (Math.hypot(x, z) < 3 && y < 4.4 ? .3 : 1) };
+const STEPS = [
+  clay(new THREE.IcosahedronGeometry(4.1, 24).translate(0, 4.1, 0), { lump: .16, wave: 3.4, dents: 7, dent: .2, size: 1.7, seed: 2 }),
+  clay(halfCrown({ relief: 0, hollow: 0, raw: 1 }), rough(21)),
+  clay(halfCrown({ relief: .1, hollow: 0, raw: .55 }), rough(22, { dents: 12 })),
+  clay(halfCrown({ relief: .62, hollow: 0, raw: .22 }), rough(23, { lump: .24, dents: 8, dent: .24 })),
+  ...[0, .3, .68, 1].map(hollow => clay(halfCrown({ hollow }), fine)),
+];
+const piece = lump(STEPS[0], cream, set.scene);
+
+// ---- Performance, in poses ----
+const WORK = -12.5, SEAT = 8, FACE = .2, DOWN = 3.6;   // where the clay is worked, where the tooth stands, which way the crown faces, its middle above its edge
+const between = (list, u) => { const n = clamp(u, 0, list.length - 1), i = Math.floor(n); return lerp(list[i], list[Math.min(i + 1, list.length - 1)], n - i); };
+const jerk = (i, n) => rand(i * 7 + n) - .5;           // hands never repeat a move exactly
+// Holds the piece by its middle, so it can tumble in the air.
+const hold = (x, y, z, o) => { const h = DOWN * (o.s || 1); put(piece, x + h * Math.sin(o.rz), y - h * Math.cos(o.rz), z, { ry: FACE, ...o }); };
+
+film({ poses: POSES, poster: 78, shoot: set.shoot, pose(i) {
+  // The finished tooth slides away to the right, and the next one takes its place.
+  const slide = seg(i, 87, 106, x => x * x * (3 - 2 * x)), PITCH = 60, moving = i > 87 && i < 106, now = teeth[0];
+  teeth.forEach((t, n) => { t.g.position.set(SEAT + (slide - n) * PITCH, 0, moving ? jerk(i, 3) * .15 : 0); t.g.rotation.y = (slide - n) * .4; });
+  put(now.body, 0, 0, 0, { s: i < 62 ? 1 : at(i, 62, [.965, .955, .985, 1.006, 1]) });
+
+  let k = i < 19 ? 0 : i < 24 ? 1 : i < 29 ? 2 : i < 34 ? 3 : i < 45 ? 4 : i < 48 ? 5 : i < 51 ? 6 : 7;
+  piece.takes = STEPS[k]; boil(piece, i / 2);
+  if (i < 17) {                                        // rolls in, runs a little past its mark and rocks back
+    const x = between([-41, -36.5, -32, -27.6, -23.6, -20, -17, -14.7, -13, -12, -11.6, -11.8, -12.4, -12.8, -12.7, WORK], i - 1), rz = (WORK - x) / 4.1;
+    put(piece, x + 4.1 * Math.sin(rz), 0, 0, { rz }); sit(piece);
+  } else if (i < 39) {                                 // pressed, turned, pressed again
+    const since = i < 19 ? i - 17 : (i - 19) % 5;
+    put(piece, WORK, 0, 0, { s: k ? [.84, .93, 1.04, 1, 1][since] : [.92, .68][since], ry: FACE - [0, 2.1, 1.5, .8, 0][k] + (k && k < 4 ? [0, 0, 0, .2, .5][since] : 0) }); sit(piece);
+  } else if (i < 44) {                                 // a small hop, upside down
+    hold(WORK - at(i, 39, [0, .5, 1.4, 1.9, 2]), at(i, 39, [2.9, 5.6, 7.4, 6.2, 4]), 0, { rz: at(i, 39, [0, .5, 1.6, 2.7, Math.PI]), s: at(i, 39, [.8, 1.12, 1, 1.04, .92]) }); if (i === 39 || i === 43) sit(piece);
+  } else if (i < 55) {                                 // the inside is pressed from above in three goes, then it crouches
+    hold(WORK - 2, 4, 0, { rz: Math.PI + at(i, 45, [.03, .02, 0, -.03, -.02, 0, .02, 0, 0]), s: at(i, 44, [1.02, .84, .95, 1.02, .82, .95, 1.02, .82, .95, .9, .74]) }); sit(piece);
+  } else if (i < 62) {                                 // up, over, the right way round, and straight down
+    const w = between([0, .07, .25, .52, .82, 1, 1, 1], i - 54);
+    hold(lerp(WORK - 2, SEAT, w), at(i, 55, [9, 14, 17, 17.8, 17.2, 16.2, 14.8]), 0, { rz: at(i, 55, [2.95, 2.3, 1.4, .6, .12, 0, 0]), s: at(i, 55, [1.2, 1.1, 1.02, 1, 1.02, 1.06, 1.1]) });
+  } else {                                             // closed on the margin, and carried away with its tooth
+    const { x, z } = now.g.position; put(piece, x, (LIFT + EDGE) * now.body.scale.y, z, { s: at(i, 62, [.87, .85, .95, 1.03, .99, 1]), ry: FACE + now.g.rotation.y });
+  }
+  for (const t of teeth) for (const m of t.parts) boil(m, i / 3);
+  return [lerp(WORK, SEAT, seg(i, 54, 61)), lerp(4, 12, seg(i, 54, 61)), 4];
+} });
+</script>
+</body>
+</html>
